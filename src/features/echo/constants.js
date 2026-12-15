@@ -1,5 +1,9 @@
 // Gemini Echo — 模块级常量。
 // 所有行为参数只在这里改，业务代码里不要散落魔数（与原 gemini_echo.html §1 对齐）。
+//
+// 集合约定：受 Firebase 宪法约束（只允许 config/items/transactions/projects/tasks/notes/logs
+// 七个顶级集合，禁止新建），对话存档仍然写在 notes 集合里，用 domain + type 隔离；
+// 不新建 echo_sessions / echo_groups。详见 README「集合约定」一节。
 
 /** 数据集合：会话元数据与分组都写在 notes 集合里，用 domain/type 区分。 */
 export const ECHO_COLLECTION = 'notes';
@@ -33,6 +37,7 @@ export const ECHO_CONFIG = {
         EXCERPT_BEFORE: 60,        // 全局搜索摘要：关键词前保留字符数
         EXCERPT_AFTER: 80,         // 全局搜索摘要：关键词后保留字符数
         TRANSLATE_MAX_CHARS: 4000, // 发送至翻译服务的最大字符数
+        MAX_GLOBAL_RESULTS: 300,   // 全局搜索最多展示的命中条数（防止结果页 DOM 过大）
     },
     THEME_KEY: 'theme',
 };

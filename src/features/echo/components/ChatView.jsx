@@ -1,5 +1,6 @@
 import {
     forwardRef,
+    memo,
     useCallback,
     useEffect,
     useImperativeHandle,
@@ -15,18 +16,27 @@ import SessionsHome from './SessionsHome.jsx';
 import { ECHO_CONFIG } from '../constants.js';
 import { formatTime } from '../utils/format.js';
 
-function GlobalResults({ groups, onSelect, notLoadedCount = 0 }) {
-    const note = notLoadedCount > 0 ? (
-        <div className="global-search-note">
-            ⚠️ 还有 {notLoadedCount} 个会话尚未打开，未参与搜索；打开后再搜索即可覆盖。
-        </div>
-    ) : null;
+function GlobalResults({ groups, onSelect, notLoadedCount = 0, truncated = false }) {
+    const notes = (
+        <>
+            {truncated ? (
+                <div className="global-search-note">
+                    结果较多，仅显示前 {ECHO_CONFIG.SEARCH.MAX_GLOBAL_RESULTS} 条；请缩小关键词范围。
+                </div>
+            ) : null}
+            {notLoadedCount > 0 ? (
+                <div className="global-search-note">
+                    ⚠️ 还有 {notLoadedCount} 个会话尚未打开，未参与搜索；打开后再搜索即可覆盖。
+                </div>
+            ) : null}
+        </>
+    );
 
     if (!groups || groups.length === 0) {
         return (
             <div className="global-results-wrapper">
                 <div className="global-empty">没有找到相关内容</div>
-                {note}
+                {notes}
             </div>
         );
     }
@@ -56,7 +66,7 @@ function GlobalResults({ groups, onSelect, notLoadedCount = 0 }) {
                     ))}
                 </div>
             ))}
-            {note}
+            {notes}
         </div>
     );
 }
@@ -80,13 +90,14 @@ const ChatView = forwardRef(function ChatView({
     activeTurnIndex,
     globalGroups,
     globalNotLoaded,
+    globalTruncated,
     jump,
     onMatchCount,
     onOpenLightbox,
     onInsertImage,
     onDeleteImage,
-    onSystemLocalChange,
-    onSystemPersist,
+    onSystemDraft,
+    onSystemCommit,
     onGlobalSelect,
     onSelectSession,
     onMoveSession,
@@ -289,6 +300,7 @@ const ChatView = forwardRef(function ChatView({
                     groups={globalGroups}
                     onSelect={onGlobalSelect}
                     notLoadedCount={globalNotLoaded}
+                    truncated={globalTruncated}
                 />
             ) : !session ? (
                 initialLoading ? (
@@ -327,8 +339,8 @@ const ChatView = forwardRef(function ChatView({
                         <SystemInstructionPanel
                             key={session.id}
                             session={session}
-                            onLocalChange={onSystemLocalChange}
-                            onPersist={onSystemPersist}
+                            onDraft={onSystemDraft}
+                            onCommit={onSystemCommit}
                         />
                     </div>
 
@@ -385,6 +397,6 @@ const ChatView = forwardRef(function ChatView({
     );
 });
 
-export default ChatView;
+export default memo(ChatView);
 
 

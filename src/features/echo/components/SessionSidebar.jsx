@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { memo, useRef, useState } from 'react';
 import { ECHO_CONFIG } from '../constants.js';
 import { sessionInfoText } from '../utils/format.js';
 
@@ -7,7 +7,7 @@ import { sessionInfoText } from '../utils/format.js';
  * 拖拽用原生 HTML5 DnD，与旧实现一致；内部拖拽期间要通知父级
  * 屏蔽“文件拖入导入”的遮罩。
  */
-export default function SessionSidebar({
+function SessionSidebar({
     open,
     onClose,
     groups,
@@ -283,3 +283,5 @@ export default function SessionSidebar({
 }
 
 
+
+export default memo(SessionSidebar);

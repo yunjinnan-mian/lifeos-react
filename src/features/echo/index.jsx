@@ -4,8 +4,10 @@ import { useEchoData } from './hooks/useEchoData.js';
 import { ECHO_CONFIG } from './constants.js';
 import { downloadFile, estimateExportSizeMB, sanitizeFilename } from './utils/format.js';
 import { buildStandaloneHtml } from './utils/exportHtml.js';
+import { buildBackupZip, downloadZip } from './utils/backup.js';
 import { toMarkdown, toTXT, toUserMarkdown } from './utils/exportText.js';
 import { highlightParts } from './utils/markdown.js';
+import { getTurnHaystacks } from './utils/searchIndex.js';
 import EchoHeader from './components/EchoHeader.jsx';
 import SearchBar from './components/SearchBar.jsx';
 import SessionSidebar from './components/SessionSidebar.jsx';
@@ -41,6 +43,7 @@ export default function Echo() {
         persistSessionPatch,
         insertImage,
         deleteImage,
+        backupAll,
     } = echo;
 
     const [dark, setDark] = useState(() => {
@@ -60,6 +63,7 @@ export default function Echo() {
     const [matchIdx, setMatchIdx] = useState(0);
     const [globalGroups, setGlobalGroups] = useState([]);
     const [globalNotLoaded, setGlobalNotLoaded] = useState(0);
+    const [globalTruncated, setGlobalTruncated] = useState(false);
     const [lightbox, setLightbox] = useState(null);
     const [dragActive, setDragActive] = useState(false);
     const [jump, setJump] = useState(null);
@@ -71,6 +75,7 @@ export default function Echo() {
     const chatRef = useRef(null);
     const internalDragRef = useRef(false);
     const navThrottleRef = useRef(0);
+    const systemDraftRef = useRef(new Map());
 
     // ── 主题 ─────────────────────────────────────────────────────
     const toggleTheme = useCallback(() => {
@@ -93,6 +98,8 @@ export default function Echo() {
         setScope('current');
         setMatchIdx(0);
         setGlobalGroups([]);
+        setGlobalNotLoaded(0);
+        setGlobalTruncated(false);
     }, []);
 
     const openSearch = useCallback(() => {
@@ -122,27 +129,35 @@ export default function Echo() {
                 if (!cancelled) {
                     setGlobalGroups([]);
                     setGlobalNotLoaded(0);
+                    setGlobalTruncated(false);
                 }
                 return;
             }
 
             const qLower = q.toLowerCase();
+            const cap = ECHO_CONFIG.SEARCH.MAX_GLOBAL_RESULTS;
             const groupsResult = [];
             let notLoaded = 0;
+            let total = 0;
+            let truncated = false;
 
-            sessions.forEach((sess) => {
+            outer: for (const sess of sessions) {
                 if (!Array.isArray(sess.turns)) {
                     notLoaded += 1;
-                    return;
+                    continue;
                 }
-                const items = [];
-                sess.turns.forEach((turn, turnIndex) => {
-                    const haystack = `${turn.messageText || ''} ${turn.thoughtText || ''}`.toLowerCase();
-                    if (!haystack.includes(qLower)) return;
 
+                // 每条 turns 的小写全文只构建一次（WeakMap 按 turns 身份缓存）
+                const haystacks = getTurnHaystacks(sess.turns);
+                const items = [];
+
+                for (let turnIndex = 0; turnIndex < sess.turns.length; turnIndex += 1) {
+                    if (!haystacks[turnIndex]?.includes(qLower)) continue;
+
+                    const turn = sess.turns[turnIndex];
                     const fullText = (turn.messageText || turn.thoughtText || '').replace(/\s+/g, ' ').trim();
                     const pos = fullText.toLowerCase().indexOf(qLower);
-                    if (pos < 0) return;
+                    if (pos < 0) continue;
 
                     const start = Math.max(0, pos - ECHO_CONFIG.SEARCH.EXCERPT_BEFORE);
                     const end = Math.min(fullText.length, pos + q.length + ECHO_CONFIG.SEARCH.EXCERPT_AFTER);
@@ -157,15 +172,23 @@ export default function Echo() {
                         timestamp: turn.timestamp,
                         parts: highlightParts(excerpt, q),
                     });
-                });
+                    total += 1;
+
+                    if (total >= cap) {
+                        truncated = true;
+                        break outer;
+                    }
+                }
+
                 if (items.length > 0) {
                     groupsResult.push({ sessionId: sess.id, sessionName: sess.name, count: items.length, items });
                 }
-            });
+            }
 
             if (!cancelled) {
                 setGlobalGroups(groupsResult);
                 setGlobalNotLoaded(notLoaded);
+                setGlobalTruncated(truncated);
             }
         })();
 
@@ -184,11 +207,13 @@ export default function Echo() {
         if (searchMode !== 'current' || !Array.isArray(currentSession?.turns)) return [];
         const q = searchQuery.trim().toLowerCase();
         if (!q) return [];
+
+        // 命中文本按 turns 缓存，输入过程中只做 includes
+        const haystacks = getTurnHaystacks(currentSession.turns);
         const result = [];
-        currentSession.turns.forEach((turn, index) => {
-            const text = `${turn.messageText || ''} \n ${turn.thoughtText || ''}`.toLowerCase();
-            if (text.includes(q)) result.push(index);
-        });
+        for (let i = 0; i < haystacks.length; i += 1) {
+            if (haystacks[i].includes(q)) result.push(i);
+        }
         return result;
     }, [searchMode, searchQuery, currentSession]);
 
@@ -224,6 +249,8 @@ export default function Echo() {
         setMatchIdx(0);
         if (typeof window !== 'undefined' && window.innerWidth < 768) setSidebarOpen(false);
     }, [selectSession]);
+
+    const closeSidebar = useCallback(() => setSidebarOpen(false), []);
 
 
     // ── 导入 / 图片入口 ──────────────────────────────────────────
@@ -265,14 +292,20 @@ export default function Echo() {
             return;
         }
 
+        // 尚未落库的 System Prompt（<800ms）从 draft ref 取，保证导出内容最新
+        const draftInstruction = systemDraftRef.current.get(session.id);
+        const exportSession = draftInstruction !== undefined
+            ? { ...session, systemInstruction: draftInstruction }
+            : session;
+
         const date = new Date().toISOString().slice(0, 10);
         const fname = sanitizeFilename(session.name);
 
         if (format === 'html') {
-            const sizeMB = estimateExportSizeMB([session]);
+            const sizeMB = estimateExportSizeMB([exportSession]);
             if (sizeMB > 20 && !window.confirm(`预估导出文件约 ${sizeMB.toFixed(0)} MB，继续吗？`)) return;
             downloadFile(
-                buildStandaloneHtml({ sessions: [session], currentSessionId: session.id }),
+                buildStandaloneHtml({ sessions: [exportSession], currentSessionId: session.id }),
                 `${fname}-${date}.html`,
                 'text/html'
             );
@@ -280,13 +313,28 @@ export default function Echo() {
         }
 
         if (format === 'user-md') {
-            downloadFile(toUserMarkdown(session), `${fname}-UserMessages-${date}.md`, 'text/plain');
+            downloadFile(toUserMarkdown(exportSession), `${fname}-UserMessages-${date}.md`, 'text/plain');
             return;
         }
 
-        if (format === 'markdown') downloadFile(toMarkdown(session), `${fname}.md`, 'text/plain');
-        else if (format === 'txt') downloadFile(toTXT(session), `${fname}.txt`, 'text/plain');
+        if (format === 'markdown') downloadFile(toMarkdown(exportSession), `${fname}.md`, 'text/plain');
+        else if (format === 'txt') downloadFile(toTXT(exportSession), `${fname}.txt`, 'text/plain');
     }, [sessions, currentId, showToast]);
+
+    // ── 整库备份：manifest.json + sessions/<id>.json 打包成 ZIP ──────────
+    const handleBackup = useCallback(async () => {
+        const result = await backupAll();
+        if (!result) return;
+        const date = new Date().toISOString().slice(0, 10);
+        try {
+            const bytes = buildBackupZip(result);
+            downloadZip(bytes, `Gemini-Echo-Backup-${date}.zip`);
+            showToast(`🗂️ 备份完成：${Object.keys(result.files).length} 个会话文件`, 4000);
+        } catch (err) {
+            console.error('[Echo] 备份打包失败:', err);
+            showToast('⚠️ 备份打包失败：' + (err?.message || err), 5000);
+        }
+    }, [backupAll, showToast]);
 
     const handleGlobalSelect = useCallback((sessionId, turnIndex) => {
         closeSearch();
@@ -299,13 +347,17 @@ export default function Echo() {
         if (!value) setDragActive(false);
     }, []);
 
-    const handleSystemLocal = useCallback((id, value) => {
-        patchSessionLocal(id, { systemInstruction: value });
-    }, [patchSessionLocal]);
+    const handleSystemDraft = useCallback((id, value) => {
+        // 只写入 ref：不触发 React 重渲染，避免逐字编辑时重建会话列表
+        systemDraftRef.current.set(id, value);
+    }, []);
 
-    const handleSystemPersist = useCallback((id, value) => {
+    const handleSystemCommit = useCallback((id, value) => {
+        // 保留最新值在 draft ref 里：导出/备份即使发生在 React 重渲染前也能拿到最新文本
+        systemDraftRef.current.set(id, value);
+        patchSessionLocal(id, { systemInstruction: value });
         persistSessionPatch(id, { systemInstruction: value }, { errorToast: '⚠️ System Prompt 云端同步失败' });
-    }, [persistSessionPatch]);
+    }, [patchSessionLocal, persistSessionPatch]);
 
     // ── 全局文件拖拽导入（内部拖拽时让位给侧栏 / 主页排序）──────────
     useEffect(() => {
@@ -395,19 +447,18 @@ export default function Echo() {
                 onScrollTop={() => chatRef.current?.scrollToTop()}
                 onScrollBottom={() => chatRef.current?.scrollToBottom()}
                 onImport={openImport}
+                onBackup={handleBackup}
                 onToggleTheme={toggleTheme}
             />
 
             <div className="main-wrapper">
                 <SessionSidebar
                     open={sidebarOpen}
-                    onClose={() => setSidebarOpen(false)}
+                    onClose={closeSidebar}
                     groups={groups}
                     sessions={sessions}
                     currentId={currentId}
-                    onSelect={(id) => {
-                        handleSelectSession(id);
-                    }}
+                    onSelect={handleSelectSession}
                     onRename={renameSession}
                     onDelete={deleteSession}
                     onCreateGroup={createGroup}
@@ -454,13 +505,14 @@ export default function Echo() {
                         activeTurnIndex={activeTurnIndex}
                         globalGroups={globalGroups}
                         globalNotLoaded={globalNotLoaded}
+                        globalTruncated={globalTruncated}
                         jump={jump}
                         onMatchCount={handleMatchCount}
                         onOpenLightbox={setLightbox}
                         onInsertImage={handleInsertImage}
                         onDeleteImage={deleteImage}
-                        onSystemLocalChange={handleSystemLocal}
-                        onSystemPersist={handleSystemPersist}
+                        onSystemDraft={handleSystemDraft}
+                        onSystemCommit={handleSystemCommit}
                         onGlobalSelect={handleGlobalSelect}
                         onSelectSession={handleSelectSession}
                         onMoveSession={moveSession}

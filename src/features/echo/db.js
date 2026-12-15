@@ -168,6 +168,16 @@ export const EchoDB = {
     },
 
     /**
+     * 读取 turns JSON 的原始文本（整库备份用）。
+     * 直接返回 Storage 里的文件内容，保证备份与懒加载时读到的字节完全一致；
+     * 不解析，避免备份过程因单条会话结构异常而中断。
+     */
+    fetchTurnsText: async (storagePath) => {
+        const bytes = await getBytes(ref(storage, storagePath));
+        return new TextDecoder().decode(bytes);
+    },
+
+    /**
      * 重传 turns JSON（图片增删后调用）。
      * Storage 同路径上传会覆盖旧文件，但 Download Token 会变，
      * 所以同时 patch Firestore 的 turnsUrl。

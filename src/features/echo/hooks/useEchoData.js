@@ -1,10 +1,11 @@
 // 对话存档的数据中枢：会话/分组状态、懒加载、导入、重命名、排序、图片增删。
 // 与原 gemini_echo.html 的行为一一对应，但改成 React 的不可变更新。
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { EchoDB } from '../db.js';
+import { EchoDB, stripBase64 } from '../db.js';
 import { parseGeminiData } from '../utils/parser.js';
 import { generateId, deriveFirstMessageTime, deriveLastMessageTime } from '../utils/format.js';
 import { compressWebp } from '../utils/image.js';
+import { createTurnsFileName } from '../utils/backup.js';
 import { ECHO_CONFIG } from '../constants.js';
 
 export function useEchoData() {
@@ -23,6 +24,7 @@ export function useEchoData() {
     const aliveRef = useRef(true);
     const toastTimerRef = useRef(null);
     const imgSeqRef = useRef(0);
+    const backupRunningRef = useRef(false);
 
     const commitSessions = useCallback((next) => {
         sessionsRef.current = next;
@@ -311,7 +313,14 @@ export function useEchoData() {
 
             const turns = parseGeminiData(json);
             if (turns === null) {
-                alert('导入失败：无法识别文件结构。\n请确认这是 Gemini 导出的聊天记录文件。');
+                const keys = json && typeof json === 'object' ? Object.keys(json).slice(0, 8) : [];
+                alert(
+                    '导入失败：无法识别文件结构。\n' +
+                    (keys.length
+                        ? `顶层字段：${keys.join(', ')}\n`
+                        : '（顶层不是对象，或字段为空）\n') +
+                    '请确认这是 Gemini 导出的聊天记录文件。'
+                );
                 continue;
             }
             if (turns.length === 0) {
@@ -469,6 +478,102 @@ export function useEchoData() {
         }
     }, [patchTurnsLocal, patchSessionLocal]);
 
+    // ── 整库备份：逐个取 Storage 里的 turns JSON 原文，返回 { manifest, files } ──
+    const backupAll = useCallback(async () => {
+        if (backupRunningRef.current) return null;
+
+        const list = [...sessionsRef.current].sort(
+            (a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)
+        );
+        if (list.length === 0) {
+            showToast('没有可备份的会话');
+            return null;
+        }
+
+        backupRunningRef.current = true;
+        setSyncState('loading', `备份中… 0/${list.length}`);
+
+        const files = {};
+        const failed = [];
+        const sessionMeta = [];
+        const usedNames = new Set();
+
+        try {
+            for (let i = 0; i < list.length; i += 1) {
+                const session = list[i];
+                let text = null;
+
+                // 优先取 Storage 原件；未上传过（或读取失败）时用本地已加载内容兜底
+                if (session.turnsStoragePath) {
+                    try {
+                        text = await EchoDB.fetchTurnsText(session.turnsStoragePath);
+                    } catch (err) {
+                        console.warn('[Echo] 备份读取 turns 失败:', err, session.name);
+                    }
+                }
+                if (text == null && Array.isArray(session.turns)) {
+                    text = JSON.stringify(stripBase64(session.turns), null, 2);
+                }
+                if (text == null) failed.push(session.name);
+
+                const turnsFile = createTurnsFileName(session.name, usedNames);
+                if (text != null) files[turnsFile] = text;
+
+                sessionMeta.push({
+                    id: session.id,
+                    name: session.name,
+                    systemInstruction: session.systemInstruction ?? '',
+                    modelName: session.modelName ?? '',
+                    sortOrder: session.sortOrder ?? 0,
+                    groupId: session.groupId ?? null,
+                    createdAt: session.createdAt ?? null,
+                    updatedAt: session.updatedAt ?? null,
+                    firstMessageTime: session.firstMessageTime ?? null,
+                    lastMessageTime: session.lastMessageTime ?? null,
+                    turnCount: Array.isArray(session.turns) ? session.turns.length : session.turnCount ?? 0,
+                    turnsStoragePath: session.turnsStoragePath ?? null,
+                    turnsUrl: session.turnsUrl ?? null,
+                    turnsFile: text != null ? turnsFile : null,
+                });
+
+                if (!aliveRef.current) return null;
+                setSyncState('loading', `备份中… ${i + 1}/${list.length}`);
+            }
+
+            const manifest = {
+                app: 'lifeos-echo',
+                version: 1,
+                exportedAt: new Date().toISOString(),
+                note: 'Firestore notes 集合元数据 + Storage sessions/<id>.json 原文；turnsFile 指向包内文件。',
+                groups: [...groupsRef.current]
+                    .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
+                    .map((g) => ({
+                        id: g.id,
+                        name: g.name,
+                        sortOrder: g.sortOrder ?? 0,
+                        collapsed: g.collapsed ?? false,
+                        updatedAt: g.updatedAt ?? null,
+                    })),
+                sessions: sessionMeta,
+            };
+
+            if (!aliveRef.current) return null;
+            if (failed.length > 0) {
+                setSyncState('error', '备份完成（部分失败）');
+                showToast(
+                    `⚠️ ${failed.length} 个会话未读取到正文，已跳过：` +
+                    `${failed.slice(0, 3).join('、')}${failed.length > 3 ? '…' : ''}`,
+                    5000
+                );
+            } else {
+                setSyncState('ok', '已同步');
+            }
+            return { manifest, files };
+        } finally {
+            backupRunningRef.current = false;
+        }
+    }, [setSyncState, showToast]);
+
     return {
         sessions,
         groups,
@@ -496,6 +601,7 @@ export function useEchoData() {
         persistSessionPatch,
         insertImage,
         deleteImage,
+        backupAll,
     };
 }
 

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { memo, useRef, useState } from 'react';
 
 // 分组色板：通过 CSS 变量引用，浅色/深色模式各有一套（见 echo.css）
 const GROUP_COLOR_COUNT = 7;
@@ -16,7 +16,7 @@ function colorVarFor(key) {
     return `var(--echo-group-${colorIndexOf(key)})`;
 }
 
-export default function SessionsHome({
+function SessionsHome({
     sessions,
     groups,
     onSelect,
@@ -160,3 +160,5 @@ export default function SessionsHome({
     );
 }
 
+
+export default memo(SessionsHome);

@@ -1086,10 +1086,10 @@
 @media (max-width: 768px) {
     .echo-root .header { padding: 0 12px; }
     .echo-root .controls { gap: 2px; }
-    .echo-root .upload-btn { padding: 5px 9px; font-size: 12px; border-radius: 12px; margin-left: 0; }
-    /* 窄屏把同步徽章收成一个圆点，给导入/导出让位 */
-    .echo-root .sync-badge { padding: 6px; }
-    .echo-root .sync-badge > span { display: none; }
+    .echo-root .upload-btn { padding: 5px 8px; font-size: 11px; border-radius: 12px; margin-left: 0; }
+    /* 窄屏隐藏滚动快捷按钮与同步徽章，给导入/导出/备份让位 */
+    .echo-root .scroll-nav-btn { display: none; }
+    .echo-root .sync-badge { display: none; }
     .echo-root .search-bar { padding: 10px 8px; gap: 6px; }
     .echo-root .search-input { min-width: 0; flex: 1; }
     .echo-root .chat-container { padding: 0 12px 120px 24px; }
@@ -1229,3 +1229,7 @@
 
 
 
+
+/* ── 性能：长列表中让浏览器跳过屏外条目的布局/绘制 ───────── */
+.echo-root .file-item { content-visibility: auto; contain-intrinsic-size: 0 62px; }
+.echo-root .sessions-home-item { content-visibility: auto; contain-intrinsic-size: 0 31px; }

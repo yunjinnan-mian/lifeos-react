@@ -994,6 +994,8 @@ src/features/echo/
    ├─ parser.js                  // 纯函数：Gemini JSON → Turn[]（1:1 迁移）
    ├─ exportText.js              // Markdown / TXT / 全部用户消息（纯字符串）
    ├─ exportHtml.js              // 离线归档 HTML（预渲染 Markdown + 极小查看器脚本）
+   ├─ backup.js                  // 整库备份 ZIP（manifest.json + sessions/<会话名>.json）
+   ├─ searchIndex.js             // 搜索文本缓存（WeakMap 按 turns 身份缓存小写全文）
    ├─ markdown.js                // marked 封装 + 搜索高亮（HTML 字符串级 / 纯文本片段级）
    ├─ format.js                  // ID / 文件名 / 时间 / 下载 / 会话信息行
    └─ image.js                   // 两级 WebP 压缩
@@ -1013,6 +1015,42 @@ src/features/echo/
   `gemini_echo` 开头的文档，避免对话存档的会话/分组出现在衣橱笔记里
   （这是旧版就存在的数据污染），同时不误伤没有 `module` 字段的历史笔记。
 
+### 整库备份（ZIP）
+
+头部「备份」按钮会逐个读取每个会话在 Storage 里的 `sessions/<id>.json` 原文，再打包成一个 ZIP 下载：
+
+```
+Gemini-Echo-Backup-YYYY-MM-DD.zip
+├─ manifest.json              // 会话元数据 + 分组 + turnsFile 指针 + exportedAt
+└─ sessions/
+   ├─ 会话名.json             // 与懒加载时读取的文件字节一致
+   ├─ 会话名 (2).json         // 同名会话自动加 (2)/(3)
+   └─ ...
+```
+
+- 文件名**按会话名生成**（便于人工辨认），同一批备份里重名会自动加 ` (2)`、` (3)`；`manifest.json` 里仍保留会话 id，恢复时以 id 为准。
+- 选择 ZIP 而非“文件夹”：浏览器没有通用的目录写入能力（File System Access API 仅 Chromium 系可用且需额外授权），ZIP 在所有浏览器都能一键下载；解压后即为上述目录结构。
+- 备份内容是**文字内容 + 图片 URL 引用**（turns JSON 本就只存 `photoUrl/photoStoragePath`，不内嵌图片二进制）。如果以后需要把图片也打进包里，可再增加“包含图片”的可选项。
+- 某个会话正文读取失败时不会中断整个备份：该会话会在 manifest 里 `turnsFile: null`，并用 Toast 提示跳过了哪些会话。
+- 当前只实现“导出备份”；`manifest.json` 的结构已为后续“从备份恢复”预留（`sessions[]` 内含 id/名称/分组/排序/时间等）。
+
+### 集合约定（与 Firebase 宪法一致）
+
+`Firebase开发文档` 明确规定只允许 7 个顶级集合、禁止新建集合，因此对话存档**不新建** `echo_sessions`/`echo_groups`，继续使用 `notes`：
+
+- 会话：`domain = 'explore'` + `type = 'gemini_echo_session'`
+- 分组：`domain = 'explore'` + `type = 'gemini_echo_group'`
+- 衣橱的“搭配笔记”订阅在客户端排除这两类文档，保证两个模块互不污染。
+
+### 性能优化（本轮）
+
+- **System Prompt 输入**：只更新组件内部 state + 一个 ref（`onDraft`），800ms 防抖 / 失焦 / 卸载时才写本地与云端；不再每敲一个字重建整个 sessions 数组并连带重渲染侧栏、主页。
+- **搜索索引**：`utils/searchIndex.js` 用 `WeakMap` 按 turns 数组身份缓存每条消息的小写全文；会话内/全局搜索只做 `includes`，不再每次查询重复拼接字符串。
+- **全局搜索上限**：最多展示 300 条命中（`ECHO_CONFIG.SEARCH.MAX_GLOBAL_RESULTS`），超出会提示截断，避免结果页 DOM 过大。
+- **组件 memo**：`ChatView` / `SessionSidebar` / `SessionsHome`；搜索输入、Toast、主题切换等不再连带重渲染整棵列表。
+- **长列表**：侧栏会话项与主页会话名启用 `content-visibility: auto`，屏外条目跳过布局与绘制。
+- **未做完整窗口化**：侧栏/主页的分组动画与拖拽在窗口化下会显著复杂化；当前规模用 memo + `content-visibility` 已足够，若单库达到上千条再上 `@tanstack/react-virtual`。
+
 ### 与旧 HTML 版的实现差异
 
 | 项目 | 旧版 | 现版 |
@@ -1030,6 +1068,7 @@ src/features/echo/
 | HTML 导出 | `document.documentElement.outerHTML` 整页快照 + 注入数据 | 只归档**当前打开的会话**，模板预渲染 Markdown，离线可双击打开（图片为云端 URL 时仍需联网）；文件名 `会话名-日期.html` |
 | 用户消息导出 | 只处理已加载 turns 的会话 | 只导出**当前打开会话**的用户消息，不再跨会话汇总，也不再输出“未加载会话”提示 |
 | 导出入口 | 头部图标按钮（位于滚动按钮之间） | 与“导入”同款的胶囊按钮，位于“导入”右侧；未打开会话时提示先打开 |
+| 整库备份 | 无 | 头部「备份」按钮：读取每个会话的 `sessions/<id>.json` 原文，打包 ZIP（`manifest.json` + `sessions/`），见上文 |
 | 图片插入 | 有 DB 走 Storage，无 DB 退回 base64 | 统一走 Storage（上传失败自动回滚 + Toast）；不再保留 base64 兜底 |
 | 回主页 | 头部内嵌 `<a href="/">` 图标 | 页面级 `NavButton`（top 64px），与衣橱 / 理财一致 |
 | PWA | 依赖运行时缓存，入口是独立 HTML | SPA 路由，`/echo` 已加入 `sw.js` 预缓存（`lifeos-v3`） |
@@ -1038,7 +1077,9 @@ src/features/echo/
 
 - 单击会话有 250ms 延迟（用于区分双击重命名）；
 - 分组折叠状态、排序、分组归属都会写回 Firestore；
+- 分组头在**折叠后**可直接拖动排序（展开状态保持点击折叠 / 接收会话拖入）；
 - System Prompt 输入 800ms 防抖后保存，成功时 textarea 闪一次绿框；
 - 图片插入为“本地预览 → WebP 压缩上传 → 重传 turns JSON”，失败自动回滚；
 - Esc 关灯箱/关搜索、`Ctrl/Cmd+F` 开搜索、`Home/End` 回到顶部/底部；
-- 删除当前会话后回到会话主页（不会自动打开下一个）。
+- 删除当前会话后回到会话主页（不会自动打开下一个）；
+- 导入无法识别结构时，错误提示会列出 JSON 的顶层字段，便于确认 Gemini 导出格式是否变化。
