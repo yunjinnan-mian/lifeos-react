@@ -17,11 +17,12 @@ const ICON_OPTIONS = [
 ];
 
 // ── 预设颜色列表 ───────────────────────────────────────────
+// 末尾四个是纸面主题的分组色 / 深墨色，和年度走势的默认三色一致
 const COLOR_OPTIONS = [
     '#E05A3A', '#2BBFCC', '#D4A017', '#4CAF7D',
     '#6C5CE7', '#E84393', '#00B894', '#FDCB6E',
     '#636E72', '#0984E3', '#B71540', '#3D3D3D',
-    '#1DD1A1', '#FF6348', '#7BED9F', '#70A1FF',
+    '#4F6D9A', '#D99868', '#8A6BB0', '#7A6547',
 ];
 
 function Settings() {
@@ -52,7 +53,7 @@ function Settings() {
             map.get(g).push(c);
         });
         // 按 sort 排序每组内的 cats
-        for (const [g, list] of map) {
+        for (const list of map.values()) {
             list.sort((a, b) => (a.sort || 0) - (b.sort || 0));
         }
         return map;

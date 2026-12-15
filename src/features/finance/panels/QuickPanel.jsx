@@ -14,6 +14,7 @@ import { useState, useCallback, useRef, useEffect, memo } from 'react';
 import { useFinance } from '../index';
 import { getCatMap } from '../utils/catMap';
 import { getTypeAccount } from '../utils/accounts';
+import { readableTextColor } from '../utils/color';
 
 const PREFS_KEY = 'finance_quick_prefs';
 const DATE_CHIPS = [
@@ -267,7 +268,7 @@ function QuickPanel() {
                                     key={c.id}
                                     type="button"
                                     className={`qp-cat-btn${selCat === c.id ? ' selected' : ''}`}
-                                    style={{ '--cat-color': c.color }}
+                                    style={{ '--cat-color': readableTextColor(c.color, '#FFF9EE', 4.5) }}
                                     onClick={() => setSelCat(c.id)}
                                     title={c.name}
                                 >

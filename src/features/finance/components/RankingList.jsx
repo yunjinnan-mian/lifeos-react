@@ -7,6 +7,7 @@
 // ============================================================
 
 import { memo } from 'react';
+import { muteColor, readableTextColor } from '../utils/color';
 
 function RankingList({ items, total, activeCatId, onSelect, emptyText = '本月暂无数据' }) {
     if (!items || items.length === 0) {
@@ -18,6 +19,9 @@ function RankingList({ items, total, activeCatId, onSelect, emptyText = '本月�
             {items.map((item, idx) => {
                 const pct = total > 0 ? (item.amount / total) * 100 : 0;
                 const isActive = item.catId === activeCatId;
+                // 分类色保留在柱/圆点上做区分；金额文字用同色相的加深变体保证可读
+                const amountColor = readableTextColor(item.color, '#FFFDF6', 4.5);
+                const barColor = muteColor(item.color);
                 return (
                     <div
                         key={item.catId}
@@ -29,14 +33,14 @@ function RankingList({ items, total, activeCatId, onSelect, emptyText = '本月�
                         <div className="rank-body">
                             <div className="rank-row">
                                 <span className="rank-name">{item.name}</span>
-                                <span className="rank-amount" style={{ color: item.color }}>
+                                <span className="rank-amount" style={{ color: amountColor }}>
                                     ¥{item.amount.toFixed(0)}
                                 </span>
                             </div>
                             <div className="rank-track">
                                 <div
                                     className="rank-fill"
-                                    style={{ width: `${pct}%`, background: item.color }}
+                                    style={{ width: `${pct}%`, background: barColor }}
                                 />
                             </div>
                             <div className="rank-meta">{pct.toFixed(1)}% · {item.count} 笔</div>

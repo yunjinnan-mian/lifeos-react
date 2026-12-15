@@ -6,7 +6,7 @@
 import { useRef, useCallback, useMemo, useState, memo } from 'react';
 import { useFinance } from '../index';
 import { useWxParser } from '../hooks/useWxParser';
-import { getExpenseOpts, getIncomeOpts, getCatName } from '../utils/catMap';
+import { getExpenseOpts, getIncomeOpts } from '../utils/catMap';
 import { getTypeAccount } from '../utils/accounts';
 import RuleModal from '../panels/RuleModal';
 import AiClassifyModal, { useAiClassify, AiClassifyProgressBar } from '../panels/AiClassifyModal';
@@ -29,12 +29,6 @@ const Journal = memo(function Journal({ onOpenSub }) {
         mergeSelected, cancelCleaning, removeImported,
         getSummary,
     } = useWxParser();
-
-    // ── 账户 options HTML ─────────────────────────────────
-    const accOptsHtml = useMemo(() =>
-        '<option value="">(选择账户)</option>' +
-        data.acc.map(a => `<option value="${a.id}">${a.name}</option>`).join(''),
-    [data.acc]);
 
     // ── 文件拖拽 / 选择处理 ───────────────────────────────
     const processFile = useCallback(async (file) => {
@@ -283,10 +277,8 @@ const Journal = memo(function Journal({ onOpenSub }) {
                                             key={b.id}
                                             bill={b}
                                             idx={idx}
-                                            accOptsHtml={accOptsHtml}
                                             expOptsHtml={expOpts}
                                             incOptsHtml={incOpts}
-                                            cats={data.cats}
                                             onToggle={toggleRow}
                                             onUpdate={updateRow}
                                             onSwitchType={switchRowType}
@@ -322,7 +314,7 @@ const Journal = memo(function Journal({ onOpenSub }) {
 export default Journal;
 
 // ── 清洗台单行组件 ─────────────────────────────────────────
-function CleanRow({ bill: b, idx, accOptsHtml, expOptsHtml, incOptsHtml, cats, onToggle, onUpdate, onSwitchType, onQuickRule }) {
+function CleanRow({ bill: b, idx, expOptsHtml, incOptsHtml, onToggle, onUpdate, onSwitchType, onQuickRule }) {
     const isReady = b.cat && b.amount > 0;
 
     const rowBg = b.isIgnored ? '' : (isReady ? '#F0FFF4' : '');
@@ -349,7 +341,7 @@ function CleanRow({ bill: b, idx, accOptsHtml, expOptsHtml, incOptsHtml, cats, o
         <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', gap:3 }}>
             <select
                 className="edit-naked-select"
-                style={{ flex:1, minWidth:0, ...(!b.cat ? { color:'#F56565' } : {}) }}
+                style={{ flex:1, minWidth:0, ...(!b.cat ? { color:'var(--c-survive-ink)' } : {}) }}
                 value={b.cat}
                 onChange={e => onUpdate(idx, { cat: e.target.value })}
                 dangerouslySetInnerHTML={{ __html: '<option value="">(分类)</option>' + catOpts }}

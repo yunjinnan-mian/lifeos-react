@@ -7,6 +7,7 @@
 
 import { memo } from 'react';
 import { normalizeDate } from '../utils/stats';
+import { muteColor } from '../utils/color';
 
 /** 流水展示：支出显示 "-金额"，收入显示 "+金额"；负数（退款/冲销）反向显示 */
 function fmtAmount(value, kind) {
@@ -33,7 +34,7 @@ const CategoryDrilldown = memo(function CategoryDrilldown({ category, drill, mon
         <div className="card drill-card" ref={cardRef}>
             <div className="card-header">
                 <div className="title">
-                    <span className="drill-dot" style={{ background: category.color }} />
+                    <span className="drill-dot" style={{ background: muteColor(category.color) }} />
                     {category.name}
                 </div>
                 <span className="sub-label">{monthLabel} · {drill.count} 笔</span>

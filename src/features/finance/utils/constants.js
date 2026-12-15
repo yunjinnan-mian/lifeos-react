@@ -6,13 +6,13 @@
 /** 默认分类数组（id 与 name 解耦，id 永不修改）*/
 export const DEFAULT_CATS = [
     // ── 支出 ──────────────────────────────────────────────
-    { id:"cat_e001", name:"饥饿值补充", icon:"🍖", color:"#FF6B6B", group:"生存底座", type:"expense", domain:"food",      sort:0 },
+    { id:"cat_e001", name:"饥饿值补充", icon:"🍖", color:"#4F6D9A", group:"生存底座", type:"expense", domain:"food",      sort:0 },
     { id:"cat_e002", name:"营地维护",   icon:"🏕️", color:"#F59E0B", group:"生存底座", type:"expense", domain:"home",      sort:1 },
     { id:"cat_e003", name:"日常移动",   icon:"⚡",  color:"#48DBFB", group:"生存底座", type:"expense", domain:"transport", sort:2 },
     { id:"cat_e004", name:"生命值恢复", icon:"💊", color:"#F472B6", group:"生存底座", type:"expense", domain:"health",    sort:3 },
-    { id:"cat_e005", name:"基础耗材",   icon:"🔩", color:"#94A3B8", group:"生活消耗", type:"expense", domain:"supplies",  sort:4 },
+    { id:"cat_e005", name:"基础耗材",   icon:"🔩", color:"#D99868", group:"生活消耗", type:"expense", domain:"supplies",  sort:4 },
     { id:"cat_e006", name:"信号连接",   icon:"📡", color:"#A78BFA", group:"生活消耗", type:"expense", domain:"network",   sort:5 },
-    { id:"cat_e007", name:"装备耐久",   icon:"🛡️", color:"#FECA57", group:"事件支出", type:"expense", domain:"explore",   sort:6 },
+    { id:"cat_e007", name:"装备耐久",   icon:"🛡️", color:"#8A6BB0", group:"事件支出", type:"expense", domain:"explore",   sort:6 },
     { id:"cat_e008", name:"自由探索",   icon:"🗺️", color:"#1DD1A1", group:"事件支出", type:"expense", domain:"explore",   sort:7 },
     // ── 收入 ──────────────────────────────────────────────
     { id:"cat_i001", name:"月俸结算",   icon:"🏆", color:"#1DD1A1", group:"主动收入",   type:"income", domain:"explore",  sort:0 },

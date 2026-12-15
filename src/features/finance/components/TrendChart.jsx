@@ -9,19 +9,25 @@
 
 import { useEffect, useRef, memo } from 'react';
 import * as echarts from 'echarts';
+import { muteColor } from '../utils/color';
 
-// 设计系统取色：与 finance.css / Tailwind 主题保持一致，集中在这里便于调整
+// 设计系统取色：与 finance.css 的主题变量一一对应
+// （收入 --c-income、支出 --c-survive、结余 --c-event、主色 --primary）
+// 折线用“加深变体”（与年度数字同色），纸面底上更清楚；
+// tooltip 是深底，内部文字必须提亮，不能直接复用纸面深色。
 const C = {
-    income: '#1DD1A1',
-    expense: '#FF6B6B',
-    balance: '#D4A017',
-    active: '#5B9548',
+    income: '#357C57',
+    balance: '#8F6208',
+    active: '#477A37',
     zero: '#C4A882',
     grid: '#E2D5BE',
-    axis: '#8B7355',
+    axis: '#6B5334',
     tipBg: '#2C1A0E',
     tipBorder: '#5B9548',
     tipText: '#F5D68A',
+    tipIncome: '#8FD9B3',
+    tipExpense: '#F0A184',
+    tipBalance: '#F0C04A',
 };
 
 function fmt(n) {
@@ -40,7 +46,8 @@ function buildOption(series, activeMonth) {
         stack: 'expense',
         barMaxWidth: 26,
         itemStyle: {
-            color: g.color,
+            // 分类色只降一点饱和度，保留区分度，同时和纸面色板更和
+            color: muteColor(g.color),
             borderRadius: i === groups.length - 1 ? [0, 0, 3, 3] : 0,
         },
         emphasis: { focus: 'series' },
@@ -64,10 +71,10 @@ function buildOption(series, activeMonth) {
                     `<span style="font-family:monospace;color:${color};">${value}</span></div>`
                 );
                 let html = `<div style="font-weight:700;margin-bottom:4px;">${labels[idx]}</div>`;
-                html += row('收入', `+${fmt(inc[idx])}`, C.income);
-                html += row('支出', `-${fmt(Math.abs(exp[idx]))}`, C.expense);
+                html += row('收入', `+${fmt(inc[idx])}`, C.tipIncome);
+                html += row('支出', `-${fmt(Math.abs(exp[idx]))}`, C.tipExpense);
                 html += `<div style="border-top:1px dashed rgba(255,255,255,.25);margin:4px 0;padding-top:4px;">` +
-                    row('结余', `${bal[idx] >= 0 ? '+' : ''}${fmt(bal[idx])}`, bal[idx] >= 0 ? C.income : C.expense) +
+                    row('结余', `${bal[idx] >= 0 ? '+' : ''}${fmt(bal[idx])}`, bal[idx] >= 0 ? C.tipBalance : C.tipExpense) +
                     `</div>`;
                 const detail = groups.filter(g => g.data[idx] > 0);
                 if (detail.length > 0) {
@@ -88,14 +95,14 @@ function buildOption(series, activeMonth) {
             // 标签固定在底部；0 轴参考线由 markLine 单独画（否则标签会被拉到
             // 0 轴上，和向下的支出柱重叠）
             axisLine: { onZero: false, lineStyle: { color: C.grid } },
-            axisLabel: { color: C.axis, fontSize: 10, margin: 10 },
+            axisLabel: { color: C.axis, fontSize: 11, margin: 10 },
         },
         yAxis: {
             type: 'value',
             splitLine: { lineStyle: { color: C.grid, type: 'dashed', opacity: 0.6 } },
             axisLabel: {
                 color: C.axis,
-                fontSize: 10,
+                fontSize: 11,
                 formatter: (v) => (Math.abs(v) >= 10000
                     ? `${(v / 10000).toFixed(v % 10000 === 0 ? 0 : 1)}万`
                     : v),
@@ -195,7 +202,7 @@ const TrendChart = memo(function TrendChart({ series, activeMonth, onSelectMonth
             <div className="trend-legend">
                 {groups.map(g => (
                     <span key={g.name} className="trend-legend-item">
-                        <i className="trend-legend-swatch" style={{ background: g.color }} />
+                        <i className="trend-legend-swatch" style={{ background: muteColor(g.color) }} />
                         {g.name}
                     </span>
                 ))}

@@ -234,19 +234,19 @@ function Heatmap({ data, activeYear }) {
 
                 let content = `<div style="font-weight:800;margin-bottom:6px;border-bottom:1px solid rgba(255,255,255,0.2);padding-bottom:4px;">${date}</div>`;
                 if (count === 0) {
-                    content += '<div style="color:#A0AEC0;font-size:11px;">无交易记录</div>';
+                    content += '<div style="color:#C4A882;font-size:11px;">无交易记录</div>';
                 } else {
-                    if (income  > 0) content += `<div style="color:#68D391;font-weight:600;font-size:12px;margin-bottom:2px;">收入: +¥${income.toLocaleString()}</div>`;
-                    if (expense > 0) content += `<div style="color:#F56565;font-weight:600;font-size:12px;margin-bottom:2px;">支出: -¥${expense.toLocaleString()}</div>`;
+                    if (income  > 0) content += `<div style="color:#8FD9B3;font-weight:600;font-size:12px;margin-bottom:2px;">收入: +¥${income.toLocaleString()}</div>`;
+                    if (expense > 0) content += `<div style="color:#F0A184;font-weight:600;font-size:12px;margin-bottom:2px;">支出: -¥${expense.toLocaleString()}</div>`;
                     content += '<div style="height:1px;background:rgba(255,255,255,0.1);margin:6px 0;"></div><div style="display:flex;flex-direction:column;gap:4px;">';
                     details.forEach(t => {
-                        const color = t.type === 'income' ? '#68D391' : '#F56565';
+                        const color = t.type === 'income' ? '#8FD9B3' : '#F0A184';
                         const sign  = t.type === 'income' ? '+' : '-';
                         const desc  = (t.desc || '').length > 5 ? (t.desc || '').substring(0,5)+'..' : (t.desc || '');
-                        content += `<div style="display:flex;justify-content:space-between;font-size:11px;align-items:center;"><span style="color:#E2E8F0;margin-right:10px;">${desc}</span><span style="color:${color};font-family:monospace;">${sign}${t.amount.toLocaleString()}</span></div>`;
+                        content += `<div style="display:flex;justify-content:space-between;font-size:11px;align-items:center;"><span style="color:#F1E3C8;margin-right:10px;">${desc}</span><span style="color:${color};font-family:monospace;">${sign}${t.amount.toLocaleString()}</span></div>`;
                     });
                     content += '</div>';
-                    if (count > 3) content += `<div style="text-align:center;color:#718096;font-size:10px;margin-top:6px;border-top:1px dashed rgba(255,255,255,0.1);padding-top:2px;">... 还有 ${count-3} 笔 ...</div>`;
+                    if (count > 3) content += `<div style="text-align:center;color:#B9A98C;font-size:10px;margin-top:6px;border-top:1px dashed rgba(255,255,255,0.1);padding-top:2px;">... 还有 ${count-3} 笔 ...</div>`;
                 }
 
                 // tooltip 用 position: fixed 渲染，坐标必须是视口坐标：

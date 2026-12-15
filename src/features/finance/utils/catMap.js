@@ -54,12 +54,25 @@ export function getCatMap(cats) {
 
 /**
  * group → color 映射表（用于图表配色）
+ * 取该一级分类下 sort 最小的二级分类颜色（与设置页展示顺序一致），
+ * 不再依赖 cats 数组的存储顺序。
  * @param {Array} cats
  */
 export function getColorMap(cats) {
     const m = { '资金池': '#5F27CD' };
+    const sortOf = {};
     cats.forEach(c => {
-        if (!m[c.group]) m[c.group] = c.color;
+        if (!c.group) return;
+        const s = Number(c.sort) || 0;
+        if (!(c.group in m)) {
+            m[c.group] = c.color;
+            sortOf[c.group] = s;
+            return;
+        }
+        if (s < sortOf[c.group]) {
+            m[c.group] = c.color;
+            sortOf[c.group] = s;
+        }
     });
     return m;
 }

@@ -53,6 +53,21 @@ function migrateOldData(loadedData) {
         }
     }
 
+    // ── 一级分类的图表配色（取该组 sort 最小的二级分类颜色）──
+    // 三组支出都不再用"警告色"：生存=靛蓝（稳）、生活=杏桃（暖）、事件=紫罗兰（彩）。
+    // 旧版默认色和上一版过渡色都一并升级；用户自己调过的其它颜色保持不动。
+    const CAT_COLOR_UPGRADES = {
+        cat_e001: { from: ['#FF6B6B', '#B85A43'], to: '#4F6D9A' }, // 生存底座
+        cat_e005: { from: ['#94A3B8', '#5F7E96'], to: '#D99868' }, // 生活消耗
+        cat_e007: { from: ['#FECA57', '#D2A244'], to: '#8A6BB0' }, // 事件支出
+    };
+    d.cats = d.cats.map(c => {
+        const upgrade = CAT_COLOR_UPGRADES[c.id];
+        if (!upgrade) return c;
+        const current = String(c.color || '').trim().toUpperCase();
+        return upgrade.from.includes(current) ? { ...c, color: upgrade.to } : c;
+    });
+
     // 账户归并成"支出账户 / 收入账户"两个桶（不区分账户、不做账间转账）。
     // 旧数据里的多个账户会合并：余额总和并入支出账户。
     // 注意：不要再把 id 强转成数字——这两个账户的 id 是字符串。

@@ -180,11 +180,14 @@ export function getYearTrend(txs, year, cats) {
 
     for (let i = 0; i < 12; i++) bal[i] = inc[i] - exp[i];
 
-    // 一级分类的展示顺序：以分类配置为准，配置里没有的（旧数据）排后面
+    // 一级分类的展示顺序：以分类配置的 sort 为准，配置里没有的（旧数据）排后面
     const catOrder = [];
-    (cats || []).forEach(c => {
-        if (c.type === 'expense' && c.group && !catOrder.includes(c.group)) catOrder.push(c.group);
-    });
+    (cats || [])
+        .filter(c => c.type === 'expense' && c.group)
+        .sort((a, b) => (Number(a.sort) || 0) - (Number(b.sort) || 0))
+        .forEach(c => {
+            if (!catOrder.includes(c.group)) catOrder.push(c.group);
+        });
     groupOrder.sort((a, b) => {
         const ia = catOrder.indexOf(a);
         const ib = catOrder.indexOf(b);
@@ -194,13 +197,36 @@ export function getYearTrend(txs, year, cats) {
         return ia - ib;
     });
 
+    // 记录每个一级分组下的分类类型，用于判断"纯收入分组"
+    // （主动收入 / 非经常收入这类名字不应该出现在支出堆叠的图例里）。
+    const groupTypes = new Map();
+    (cats || []).forEach(c => {
+        if (!c.group) return;
+        if (!groupTypes.has(c.group)) groupTypes.set(c.group, new Set());
+        groupTypes.get(c.group).add(c.type);
+    });
+    const isIncomeOnlyGroup = (name) => {
+        const types = groupTypes.get(name);
+        return Boolean(types) && types.size === 1 && types.has('income');
+    };
+
+    // 图例只列真正画进图里的分组：
+    // 1) 纯收入分组（主动收入 / 非经常收入）不占支出图例；
+    // 2) 全年都是 0 的分组也不占图例位置，避免"图例比图多"。
+    // 支出一定归属于三个支出分组之一，不存在"未归类支出"这种兜底项。
+    const shownGroups = groupOrder.filter(name => {
+        if (isIncomeOnlyGroup(name)) return false;
+        const data = buckets.get(name) || [];
+        return data.some(v => Number(v) !== 0);
+    });
+
     const colorMap = getColorMap(cats || []);
     return {
         months,
         inc,
         exp,
         bal,
-        groups: groupOrder.map(name => ({
+        groups: shownGroups.map(name => ({
             name,
             color: colorMap[name] || '#CBD5E0',
             data: buckets.get(name),
