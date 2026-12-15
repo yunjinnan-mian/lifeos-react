@@ -7,6 +7,7 @@ import { useRef, useCallback, useMemo, useState, memo } from 'react';
 import { useFinance } from '../index';
 import { useWxParser } from '../hooks/useWxParser';
 import { getExpenseOpts, getIncomeOpts, getCatName } from '../utils/catMap';
+import { getTypeAccount } from '../utils/accounts';
 import RuleModal from '../panels/RuleModal';
 import AiClassifyModal, { useAiClassify, AiClassifyProgressBar } from '../panels/AiClassifyModal';
 
@@ -116,7 +117,8 @@ const Journal = memo(function Journal({ onOpenSub }) {
                 const catMap = {};
                 data.cats.forEach(c => { catMap[c.id] = c.group; });
                 const cat1      = catMap[b.cat] || '其他';
-                const targetAcc = b.fromAcc || data.acc[0]?.id || 'auto';
+                // 不区分账户：支出进「支出账户」、收入进「收入账户」
+                const targetAcc = b.fromAcc || getTypeAccount(data.acc, b.realType)?.id || 'auto';
                 txsToAdd.push({
                     id: Date.now() + Math.random(), date: b.date, amount: b.amount,
                     desc: b.desc, cat2: b.cat, cat1, type: b.realType,

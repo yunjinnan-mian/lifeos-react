@@ -746,76 +746,195 @@
 
 
 /* ââ Quick Panel (FAB + ĺşé¨ć˝ĺą) âââââââââââââââââââââââââ */
-.finance-root #quick-fab{
-    position: fixed; bottom: 32px; right: 32px; z-index: 500;
-    width: 56px; height: 56px; border-radius: 50%; border: none; cursor: pointer;
-    background: linear-gradient(135deg, #5F27CD, #a29bfe);
-    box-shadow: 0 0 0 0 rgba(95,39,205,0.5);
-    animation: fabPulse 2.5s infinite;
+.finance-root .quick-fab{
+    position: fixed; bottom: 32px; right: 32px; z-index: 92;
+    width: 54px; height: 54px; border-radius: 50%; border: none; cursor: pointer;
+    background: linear-gradient(135deg, #5B9548, #3E7A2E);
+    color: #fff; font-size: 22px;
     display: flex; align-items: center; justify-content: center;
-    font-size: 22px; transition: transform 0.2s;
-    color: #fff;
+    box-shadow: 0 6px 18px rgba(62,122,46,0.35), 0 1px 0 rgba(255,255,255,0.25) inset;
+    transition: transform 0.18s, box-shadow 0.18s;
 }
-.finance-root #quick-fab:hover{ transform: scale(1.1); }
-.finance-root #quick-fab.open{ animation: none; background: linear-gradient(135deg, #2D3748, #4A5568); transform: rotate(45deg); }
-@keyframes fabPulse {
-    0%   { box-shadow: 0 0 0 0 rgba(95,39,205,0.5); }
-    70%  { box-shadow: 0 0 0 12px rgba(95,39,205,0); }
-    100% { box-shadow: 0 0 0 0 rgba(95,39,205,0); }
+.finance-root .quick-fab:hover{ transform: translateY(-2px); box-shadow: 0 10px 24px rgba(62,122,46,0.4); }
+.finance-root .quick-fab.open{ background: #2C1A0E; color: #F5D68A; box-shadow: 0 6px 18px rgba(0,0,0,0.25); }
+.finance-root .quick-fab i{ line-height: 1; }
+
+/* 移动端遮罩：桌面不显示，避免打断页面其余操作 */
+.finance-root .quick-backdrop{ display: none; }
+
+/* 桌面：FAB 上方的悬浮卡 */
+.finance-root .quick-card{
+    position: fixed; right: 32px; bottom: 100px; z-index: 90;
+    width: 384px; max-height: min(76vh, 660px);
+    display: flex; flex-direction: column;
+    background: var(--bg-card);
+    border: 1px solid #E8DCC8;
+    border-radius: 16px;
+    box-shadow: 0 18px 44px rgba(60, 35, 10, 0.18), 0 2px 6px rgba(60, 35, 10, 0.06);
+    overflow: hidden;
+    animation: quickCardIn 0.18s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
-.finance-root #quick-panel{
-    position: fixed; bottom: 0; right: 0; left: 0; z-index: 499;
-    display: flex; justify-content: center;
-    transform: translateY(100%);
-    transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
-    pointer-events: none;
+@keyframes quickCardIn{
+    from { opacity: 0; transform: translateY(10px) scale(0.98); }
+    to   { opacity: 1; transform: none; }
 }
-.finance-root #quick-panel.open{ transform: translateY(0); pointer-events: all; }
-.finance-root #quick-panel-inner{
-    background: #1A202C; border-radius: 24px 24px 0 0;
-    padding: 20px 24px 32px;
-    width: 100%; max-width: 520px;
-    box-shadow: 0 -8px 40px rgba(0,0,0,0.4);
-    border-top: 1px solid #4A5568;
+
+.finance-root .qp-head{
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 16px 4px 18px;
+    flex-shrink: 0;
 }
-.finance-root .qp-handle{ width: 40px; height: 4px; background: #4A5568; border-radius: 2px; margin: 0 auto 16px; }
-.finance-root .qp-mode-bar{ display: flex; background: #2D3748; border-radius: 10px; padding: 3px; margin-bottom: 18px; }
-.finance-root .qp-mode-btn{ flex: 1; padding: 7px; border: none; border-radius: 8px; cursor: pointer; font-size: 13px; font-weight: 700; font-family: inherit; background: transparent; color: #718096; transition: 0.2s; }
-.finance-root .qp-mode-btn.active-exp{ background: #FF6B6B; color: #fff; }
-.finance-root .qp-mode-btn.active-inc{ background: #1DD1A1; color: #fff; }
-.finance-root .qp-amount-wrap{ text-align: center; margin-bottom: 18px; position: relative; }
-.finance-root .qp-currency{ font-size: 22px; color: #A0AEC0; font-family: 'Courier New', monospace; position: absolute; left: 20px; top: 50%; transform: translateY(-50%); }
-.finance-root #qp-amount{
-    width: 100%; padding: 14px 20px 14px 44px;
-    background: #2D3748; border: 2px solid #4A5568; border-radius: 14px;
-    color: #E2E8F0; font-size: 32px; font-weight: 800;
-    font-family: 'Courier New', monospace; text-align: center;
-    transition: border-color 0.2s, box-shadow 0.2s;
+.finance-root .qp-title{
+    font-family: var(--font-pixel);
+    font-size: 13px; font-weight: 700; letter-spacing: 0.5px;
+    color: var(--text-main);
+}
+.finance-root .qp-head-right{ display: flex; align-items: center; gap: 10px; }
+.finance-root .qp-count{ font-size: 11px; color: var(--text-sub); }
+.finance-root .qp-close{
+    border: none; background: transparent; cursor: pointer;
+    width: 28px; height: 28px; border-radius: 8px;
+    color: var(--text-sub); font-size: 18px;
+    display: inline-flex; align-items: center; justify-content: center;
+    transition: background 0.15s, color 0.15s;
+}
+.finance-root .qp-close:hover{ background: rgba(196,168,130,0.2); color: var(--text-main); }
+
+.finance-root .quick-body{ padding: 14px 18px 16px; overflow-y: auto; }
+.finance-root .quick-body::-webkit-scrollbar{ width: 6px; }
+.finance-root .quick-body::-webkit-scrollbar-thumb{ background: rgba(139,115,85,0.25); border-radius: 3px; }
+
+.finance-root .qp-mode-bar{ display: flex; background: #F3E8D2; border-radius: 10px; padding: 3px; margin-bottom: 14px; }
+.finance-root .qp-mode-btn{
+    flex: 1; padding: 7px; border: none; border-radius: 8px; cursor: pointer;
+    font-size: 13px; font-weight: 700; font-family: inherit;
+    background: transparent; color: var(--text-sub);
+    transition: background 0.15s, color 0.15s;
+}
+.finance-root .qp-mode-btn.active-exp{ background: var(--c-survive); color: #fff; }
+.finance-root .qp-mode-btn.active-inc{ background: var(--c-income); color: #fff; }
+.finance-root .qp-amount{
+    display: flex; align-items: center; gap: 8px;
+    padding: 10px 14px;
+    background: #F7EBD5;
+    border: none;
+    border-radius: 12px;
+    transition: box-shadow 0.15s, background 0.15s;
+}
+.finance-root .qp-amount:focus-within{ background: #F4E6CB; box-shadow: 0 0 0 3px rgba(224,90,58,0.16); }
+.finance-root .qp-amount.inc:focus-within{ box-shadow: 0 0 0 3px rgba(76,175,125,0.18); }
+.finance-root .qp-currency{ font-size: 20px; color: var(--text-sub); font-family: 'Courier New', monospace; }
+.finance-root .qp-amount input{
+    flex: 1; min-width: 0; width: 100%;
+    border: none; outline: none; background: transparent; padding: 0;
+    font-size: 30px; font-weight: 800; line-height: 1.2;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-main);
     -moz-appearance: textfield;
 }
-.finance-root #qp-amount::-webkit-inner-spin-button, .finance-root #qp-amount::-webkit-outer-spin-button{ -webkit-appearance: none; }
-.finance-root #qp-amount:focus{ border-color: #5F27CD; box-shadow: 0 0 0 3px rgba(95,39,205,0.25); outline: none; }
-.finance-root #qp-amount.mode-inc:focus{ border-color: #1DD1A1; box-shadow: 0 0 0 3px rgba(29,209,161,0.25); }
-.finance-root .qp-cats{ display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 14px; }
-.finance-root .qp-cat-btn{ background: #2D3748; border: 2px solid transparent; border-radius: 12px; padding: 10px 4px 8px; cursor: pointer; text-align: center; transition: all 0.15s; display: flex; flex-direction: column; align-items: center; gap: 4px; }
-.finance-root .qp-cat-btn:hover{ border-color: #4A5568; background: #374151; }
-.finance-root .qp-cat-btn.selected{ border-color: var(--cat-color); background: color-mix(in srgb, var(--cat-color) 15%, #2D3748); }
-.finance-root .qp-cat-icon{ font-size: 20px; line-height: 1; }
-.finance-root .qp-cat-name{ font-size: 10px; color: #A0AEC0; font-weight: 600; line-height: 1.2; }
+.finance-root .qp-amount input::-webkit-inner-spin-button,
+.finance-root .qp-amount input::-webkit-outer-spin-button{ -webkit-appearance: none; margin: 0; }
+.finance-root .qp-amount input::placeholder{ color: #D8CBB4; }
+
+/* 日期 / 账户 */
+.finance-root .qp-meta{ display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.finance-root .qp-meta-label{
+    font-size: 10px; letter-spacing: 1px; color: var(--text-sub);
+    font-family: var(--font-pixel); text-transform: uppercase; margin-right: 2px;
+}
+.finance-root .qp-chip{
+    padding: 5px 11px; border-radius: 999px;
+    border: none; background: #F3E8D2;
+    color: var(--text-sub); font-size: 11px; font-weight: 600;
+    cursor: pointer; transition: background 0.15s, color 0.15s;
+}
+.finance-root .qp-chip:hover{ background: #EBDCBF; color: var(--text-main); }
+.finance-root .qp-chip.active{ background: var(--primary); color: #fff; }
+.finance-root .qp-date-input{
+    padding: 4px 10px; border-radius: 999px; height: 26px;
+    border: none; background: #F3E8D2;
+    color: var(--text-sub); font-size: 11px; font-family: inherit;
+}
+.finance-root .qp-account-name{ font-size: 11px; color: var(--text-main); font-weight: 600; }
+.finance-root .qp-account-hint{ font-size: 10px; color: #B9A98C; }
+
+/* 分类 */
+.finance-root .qp-cats{ display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 12px; }
+.finance-root .qp-cat-btn{
+    background: transparent; border: none;
+    border-radius: 10px; padding: 8px 4px 7px;
+    cursor: pointer; text-align: center;
+    display: flex; flex-direction: column; align-items: center; gap: 3px;
+    transition: background 0.15s;
+}
+.finance-root .qp-cat-btn:hover{ background: rgba(196,168,130,0.16); }
+.finance-root .qp-cat-btn.selected{
+    /* 只用底色标记选中，不再给 emoji 套一层描边 */
+    background: color-mix(in srgb, var(--cat-color) 14%, #FFF9EE);
+}
+.finance-root .qp-cat-icon{ font-size: 18px; line-height: 1; }
+.finance-root .qp-cat-name{
+    font-size: 10px; line-height: 1.25; color: var(--text-sub); font-weight: 600;
+    height: 2.5em; overflow: hidden; word-break: break-word;
+    display: flex; align-items: center; justify-content: center;
+}
 .finance-root .qp-cat-btn.selected .qp-cat-name{ color: var(--cat-color); }
-.finance-root #qp-note{ width: 100%; padding: 9px 14px; background: #2D3748; border: 1px solid #4A5568; border-radius: 10px; color: #A0AEC0; font-size: 13px; font-family: inherit; margin-bottom: 14px; }
-.finance-root #qp-note:focus{ outline: none; border-color: #5F27CD; color: #E2E8F0; }
-.finance-root #qp-submit{ width: 100%; padding: 14px; border: none; border-radius: 14px; cursor: pointer; font-size: 16px; font-weight: 800; font-family: inherit; background: linear-gradient(135deg, #5F27CD, #a29bfe); color: #fff; letter-spacing: 1px; transition: 0.2s; box-shadow: 0 4px 15px rgba(95,39,205,0.4); }
-.finance-root #qp-submit:hover{ transform: translateY(-1px); box-shadow: 0 6px 20px rgba(95,39,205,0.5); }
-.finance-root #qp-submit:active{ transform: translateY(0); }
-.finance-root #qp-submit.mode-inc{ background: linear-gradient(135deg, #1DD1A1, #48DBFB); box-shadow: 0 4px 15px rgba(29,209,161,0.4); }
-.finance-root #qp-submit:disabled{ opacity: 0.5; cursor: not-allowed; transform: none; }
-@keyframes hitFlash { 0% { transform: scale(1); } 30% { transform: scale(1.04); } 60% { transform: scale(0.98); } 100% { transform: scale(1); } }
-.finance-root .hit-anim{ animation: hitFlash 0.35s ease; }
+
+/* 备注 */
+.finance-root .qp-note{
+    width: 100%; margin-top: 12px; padding: 9px 12px;
+    background: #F7EBD5; border: none; border-radius: 10px;
+    color: var(--text-main); font-size: 13px; font-family: inherit; outline: none;
+    transition: box-shadow 0.15s, background 0.15s;
+}
+.finance-root .qp-note:focus{ background: #F4E6CB; box-shadow: 0 0 0 3px rgba(91,149,72,0.14); }
+.finance-root .qp-note::placeholder{ color: #B9A98C; }
+
+/* 底部：摘要 + 提交 */
+.finance-root .qp-footer{ display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; }
+.finance-root .qp-summary{
+    font-size: 12px; color: var(--text-sub);
+    min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.finance-root .qp-submit{
+    flex-shrink: 0; min-width: 104px;
+    padding: 10px 18px; border-radius: 10px; border: none;
+    background: var(--primary); color: #fff;
+    font-size: 14px; font-weight: 800; font-family: inherit;
+    cursor: pointer; box-shadow: 0 6px 16px rgba(62, 122, 46, 0.28);
+    transition: transform 0.12s, box-shadow 0.12s, opacity 0.12s;
+}
+.finance-root .qp-submit:hover{ transform: translateY(-1px); box-shadow: 0 8px 20px rgba(62, 122, 46, 0.32); }
+.finance-root .qp-submit:active{ transform: translateY(0); box-shadow: 0 3px 10px rgba(62, 122, 46, 0.24); }
+.finance-root .qp-submit:disabled{ opacity: 0.45; cursor: not-allowed; transform: none; box-shadow: none; }
+.finance-root .qp-submit.exp{ background: var(--c-survive); box-shadow: 0 6px 16px rgba(224, 90, 58, 0.26); }
+.finance-root .qp-submit.inc{ background: var(--c-income); box-shadow: 0 6px 16px rgba(76, 175, 125, 0.26); }
+
+.finance-root .qp-hint{ margin-top: 10px; font-size: 10px; color: #B9A98C; text-align: right; letter-spacing: 0.3px; }
+
+/* 记账动效（保留浮动数字） */
 .finance-root .floating-dmg{ position: fixed; font-family: 'Courier New', monospace; font-weight: 800; font-size: 22px; pointer-events: none; z-index: 9999; animation: floatUp 1.2s ease-out forwards; }
 @keyframes floatUp { 0% { opacity: 1; transform: translateY(0) scale(1); } 100% { opacity: 0; transform: translateY(-80px) scale(0.7); } }
-.finance-root #quick-overlay{ position: fixed; inset: 0; z-index: 498; background: rgba(0,0,0,0); pointer-events: none; transition: background 0.3s; }
-.finance-root #quick-overlay.open{ background: rgba(0,0,0,0.4); pointer-events: all; }
+
+/* 移动端：底部抽屉 + 遮罩；FAB 打开时隐藏，避免压住抽屉 */
+@media (max-width: 768px){
+    .finance-root .quick-backdrop{
+        display: block; position: fixed; inset: 0; z-index: 89;
+        background: rgba(28, 14, 4, 0.42);
+        animation: quickFadeIn 0.2s ease;
+    }
+    @keyframes quickFadeIn{ from { opacity: 0; } to { opacity: 1; } }
+    .finance-root .quick-card{
+        left: 8px; right: 8px; bottom: 0; width: auto;
+        max-height: 88vh;
+        border-radius: 18px 18px 0 0;
+        border-bottom: none;
+    }
+    .finance-root .quick-fab.open{ display: none; }
+    .finance-root .qp-footer{ flex-direction: column; align-items: stretch; gap: 10px; }
+    .finance-root .qp-summary{ text-align: center; }
+    .finance-root .qp-submit{ width: 100%; }
+}
 
 /* ââ Virtual Table (ĺäťŁĺç <table> éĺčććťĺ¨) ââââââââââ */
 .finance-root .virt-table-card{

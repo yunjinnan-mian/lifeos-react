@@ -36,13 +36,17 @@ export default function TransferModal({ open, onClose }) {
         if (!fromAcc || !toAcc) return;
         if (fromAcc.bal < amt) { showToast('余额不足！', 'error');     return; }
 
-        await addTx({
-            id: Date.now(), date: new Date().toISOString().slice(0, 10),
-            type: 'transfer', amount: amt,
-            cat1: '内部转账', cat2: '资产调拨',
-            desc: `从 [${fromAcc.name}] 转入 [${toAcc.name}]`,
-            accId: fromAcc.id, toAccId: toAcc.id,
-        });
+        try {
+            await addTx({
+                id: Date.now(), date: new Date().toISOString().slice(0, 10),
+                type: 'transfer', amount: amt,
+                cat1: '内部转账', cat2: '资产调拨',
+                desc: `从 [${fromAcc.name}] 转入 [${toAcc.name}]`,
+                accId: fromAcc.id, toAccId: toAcc.id,
+            });
+        } catch {
+            return;   // addTx 内部已提示失败：余额与状态保持原样
+        }
         updateData(prev => ({
             ...prev,
             acc: prev.acc.map(a => {

@@ -34,12 +34,10 @@ export const DOMAIN_OPTS = [
     { v:'explore',   l:'🗺️ 探索' },
 ];
 
-/** 默认账户 */
+/** 默认账户：只区分支出/收入两个桶（不区分账户、不做账间转账） */
 export const DEFAULT_ACCOUNTS = [
-    { id:1, name:'招商工资卡', bal:0 },
-    { id:2, name:'工行存款卡', bal:0 },
-    { id:3, name:'建行房贷卡', bal:0 },
-    { id:4, name:'消费卡',     bal:0 },
+    { id: 'acc_expense', name: '支出账户', bal: 0 },
+    { id: 'acc_income',  name: '收入账户', bal: 0 },
 ];
 
 /** 默认收入模版 */

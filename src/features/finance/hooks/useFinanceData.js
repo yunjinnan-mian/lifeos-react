@@ -4,7 +4,7 @@
 // 供 FinanceContext 使用，不直接在组件中调用（只在 index.jsx 调用一次）
 // ============================================================
 
-import { useState, useCallback, useMemo } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { db } from '../../../lib/firebase';
 import {
     collection, doc,
@@ -14,6 +14,7 @@ import {
 } from 'firebase/firestore';
 import { INITIAL_DATA, DEFAULT_CATS } from '../utils/constants';
 import { getDomainForCat } from '../utils/catMap';
+import { normalizeAccounts, getTypeAccount } from '../utils/accounts';
 
 // ── 数据迁移（旧格式兼容）────────────────────────────────────
 function migrateOldData(loadedData) {
@@ -52,20 +53,21 @@ function migrateOldData(loadedData) {
         }
     }
 
-    // 账户 id 类型修复
-    if (d.acc) {
-        d.acc.forEach(a => {
-            if (typeof a.id !== 'number') a.id = parseInt(a.id) || Date.now();
-        });
-    }
-    // 交易 accId 类型修复
-    if (d.txs) {
-        d.txs.forEach(t => {
-            if (t.accId && t.accId !== 'auto' && typeof t.accId === 'string') {
-                t.accId = parseInt(t.accId) || d.acc[0]?.id;
-            }
-        });
-    }
+    // 账户归并成"支出账户 / 收入账户"两个桶（不区分账户、不做账间转账）。
+    // 旧数据里的多个账户会合并：余额总和并入支出账户。
+    // 注意：不要再把 id 强转成数字——这两个账户的 id 是字符串。
+    d.acc = normalizeAccounts(d.acc);
+
+    // 旧流水的 accId 可能指向已不存在的账户：按收支类型归到对应桶，
+    // 这样之后删除/改金额时余额还能落到正确账户上。
+    const accIds = new Set(d.acc.map(a => String(a.id)));
+    (d.txs || []).forEach(t => {
+        if (!t.accId || t.accId === 'auto') return;
+        if (!accIds.has(String(t.accId))) {
+            t.accId = getTypeAccount(d.acc, t.type)?.id ?? d.acc[0]?.id;
+        }
+    });
+
     // 订阅 cat2 修复
     if (d.subs) {
         d.subs.forEach(s => {
@@ -97,6 +99,11 @@ export function useFinanceData(showToast) {
         tpls: INITIAL_DATA.tpls.map(t => ({ ...t })),
     }));
     const [loading, setLoading] = useState(false);
+
+    // 最新 data 的引用：写入时需要读 cats/acc，但不想把异步副作用塞进
+    // setState 的 updater（StrictMode 下 updater 会被调用两次，可能重复写库）。
+    const dataRef = useRef(data);
+    useEffect(() => { dataRef.current = data; }, [data]);
 
     // ── Firebase: 加载 ────────────────────────────────────
     const loadFromFirebase = useCallback(async () => {
@@ -196,6 +203,7 @@ export function useFinanceData(showToast) {
     }, [showToast]);
 
     // ── Firebase: 写入单条交易 ────────────────────────────
+    // 失败时抛出：调用方（快速记账等）要据此回滚/提示，不能"显示成功但云端没有"
     const writeTxToFirebase = useCallback(async (tx, cats) => {
         const txId = String(tx.id);
         const rawObj = {
@@ -211,37 +219,68 @@ export function useFinanceData(showToast) {
         } catch (e) {
             console.error('TX 写入失败', e);
             showToast('云端写入失败: ' + e.message, 'error');
+            throw e;
         }
         return txObj;
     }, [showToast]);
 
-    // ── addTx：同时更新 state 和 Firebase ─────────────────
+    // ── addTx：写入单条交易并同步内存状态 ─────────────────
     const addTx = useCallback(async (txData) => {
-        const txId = txData.id || (Date.now() + Math.random());
+        const txId = String(txData.id || (Date.now() + Math.random()));
         const tx = { ...txData, id: txId };
-
-        let txObj;
-        // 需要拿到最新 cats，用函数式 setState 先读后写
-        await new Promise(resolve => {
-            setData(prev => {
-                // 在 setState 回调里拿到 prev.cats，启动写 Firebase
-                writeTxToFirebase(tx, prev.cats).then(obj => {
-                    txObj = obj;
-                    resolve();
-                });
-                return prev; // 暂不更新 state，等 writeTx 完成
-            });
-        });
+        const txObj = await writeTxToFirebase(tx, dataRef.current.cats || []);
 
         setData(prev => {
             const txs = [...prev.txs];
-            const existIdx = txs.findIndex(t => String(t.id) === String(txId));
+            const existIdx = txs.findIndex(t => String(t.id) === txId);
             if (existIdx >= 0) txs[existIdx] = txObj;
             else txs.push(txObj);
             return { ...prev, txs };
         });
         return txObj;
     }, [writeTxToFirebase]);
+
+    // ── addTxWithAccount：交易 + 账户余额一次批写 ──────────
+    // 快速记账用：交易文档和 config.acc 放在同一个 writeBatch 里，
+    // 要么都成功、要么都失败；避免"账记上了、余额没落库"的旧问题。
+    const addTxWithAccount = useCallback(async (txData, accId, delta) => {
+        const txId = String(txData.id || (Date.now() + Math.random()));
+        const tx = { ...txData, id: txId };
+        const cats = dataRef.current.cats || [];
+        const now = new Date().toISOString();
+
+        const txObj = sanitizeForFirestore({
+            ...tx,
+            domain: getDomainForCat(cats, tx.cat2),
+            createdAt: tx.createdAt || now,
+            updatedAt: now,
+        });
+        const nextAcc = (dataRef.current.acc || []).map(a =>
+            String(a.id) === String(accId)
+                ? { ...a, bal: (Number(a.bal) || 0) + (Number(delta) || 0) }
+                : a
+        );
+
+        const batch = writeBatch(db);
+        batch.set(doc(db, 'transactions', txId), txObj);
+        batch.set(doc(db, 'config', 'finance_config'), { acc: nextAcc, updatedAt: now }, { merge: true });
+        try {
+            await batch.commit();
+        } catch (e) {
+            console.error('快速记账写入失败', e);
+            showToast('记账失败: ' + e.message, 'error');
+            throw e;
+        }
+
+        setData(prev => {
+            const txs = [...prev.txs];
+            const existIdx = txs.findIndex(t => String(t.id) === txId);
+            if (existIdx >= 0) txs[existIdx] = txObj;
+            else txs.push(txObj);
+            return { ...prev, txs, acc: nextAcc };
+        });
+        return txObj;
+    }, [showToast]);
 
     // ── addTxBatch：批量写入（账单导入用）────────────────
     const addTxBatch = useCallback(async (txList) => {
@@ -370,6 +409,7 @@ export function useFinanceData(showToast) {
         saveData,
         saveMemoBlocks,
         addTx,
+        addTxWithAccount,
         addTxBatch,
         delTx,
         updateAcc,
@@ -384,6 +424,7 @@ export function useFinanceData(showToast) {
         saveData,
         saveMemoBlocks,
         addTx,
+        addTxWithAccount,
         addTxBatch,
         delTx,
         updateAcc,
