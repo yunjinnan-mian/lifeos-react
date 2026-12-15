@@ -1,9 +1,10 @@
 // ============================================================
 // Finance Pro — TrendChart 年度 12 个月走势
 // ------------------------------------------------------------
-// 支出按一级分类堆叠成柱（保留原"月度透视"里的结构信息），
-// 收入 / 结余用折线；点击任意月份把下面的月度视图切过去。
-// 复用 echarts（FIFO 页已依赖），不新增任何包。
+// 方向约定：0 轴以上 = 收入 / 结余，0 轴以下 = 支出（按一级分类堆叠）。
+// 这样"钱进来向上、钱出去向下"的直觉和折线图的正负完全一致，
+// 不会再出现"支出画在正区、结余负值却往下"的别扭感。
+// 点击任意月份把下面的月度视图切过去；复用 echarts，不新增依赖。
 // ============================================================
 
 import { useEffect, useRef, memo } from 'react';
@@ -15,6 +16,7 @@ const C = {
     expense: '#FF6B6B',
     balance: '#D4A017',
     active: '#5B9548',
+    zero: '#C4A882',
     grid: '#E2D5BE',
     axis: '#8B7355',
     tipBg: '#2C1A0E',
@@ -31,7 +33,7 @@ function buildOption(series, activeMonth) {
     const labels = months.map(m => `${Number(m.slice(5, 7))}月`);
     const activeIdx = months.indexOf(activeMonth);
 
-    // 支出：一级分类堆叠柱（顶层那个系列加圆角，视觉上收口）
+    // 支出：一级分类堆叠柱，取负值画在 0 轴下方（栈尾那一段做圆角收口）
     const barSeries = groups.map((g, i) => ({
         name: g.name,
         type: 'bar',
@@ -39,10 +41,10 @@ function buildOption(series, activeMonth) {
         barMaxWidth: 26,
         itemStyle: {
             color: g.color,
-            borderRadius: i === groups.length - 1 ? [3, 3, 0, 0] : 0,
+            borderRadius: i === groups.length - 1 ? [0, 0, 3, 3] : 0,
         },
         emphasis: { focus: 'series' },
-        data: g.data,
+        data: g.data.map(v => -v),
     }));
 
     return {
@@ -83,7 +85,9 @@ function buildOption(series, activeMonth) {
             type: 'category',
             data: labels,
             axisTick: { show: false },
-            axisLine: { lineStyle: { color: C.grid } },
+            // 标签固定在底部；0 轴参考线由 markLine 单独画（否则标签会被拉到
+            // 0 轴上，和向下的支出柱重叠）
+            axisLine: { onZero: false, lineStyle: { color: C.grid } },
             axisLabel: { color: C.axis, fontSize: 10, margin: 10 },
         },
         yAxis: {
@@ -109,17 +113,20 @@ function buildOption(series, activeMonth) {
                 lineStyle: { color: C.income, width: 2 },
                 itemStyle: { color: C.income },
                 data: inc,
-                // 选中月份：竖虚线标出，和下面的月度 KPI 对应
-                markLine: activeIdx >= 0
-                    ? {
-                        silent: true,
-                        symbol: 'none',
-                        animation: false,
-                        label: { show: false },
-                        lineStyle: { color: C.active, type: 'dashed', width: 1, opacity: 0.9 },
-                        data: [{ xAxis: activeIdx }],
-                    }
-                    : { data: [] },
+                // 两条参考线：0 轴（收支分界）+ 选中月份竖线
+                markLine: {
+                    silent: true,
+                    symbol: 'none',
+                    animation: false,
+                    label: { show: false },
+                    lineStyle: { color: C.zero, width: 1 },
+                    data: [
+                        { yAxis: 0 },
+                        ...(activeIdx >= 0
+                            ? [{ xAxis: activeIdx, lineStyle: { color: C.active, type: 'dashed', opacity: 0.9 } }]
+                            : []),
+                    ],
+                },
             },
             {
                 name: '结余',
@@ -136,4 +143,79 @@ function buildOption(series, activeMonth) {
     };
 }
 
-// __TC_PART3__
+const TrendChart = memo(function TrendChart({ series, activeMonth, onSelectMonth }) {
+    const wrapRef = useRef(null);
+    const chartRef = useRef(null);
+    // 事件回调里要读最新的数据 / 回调，避免图表实例被重建
+    const seriesRef = useRef(series);
+    const clickRef = useRef(onSelectMonth);
+
+    useEffect(() => { seriesRef.current = series; }, [series]);
+    useEffect(() => { clickRef.current = onSelectMonth; }, [onSelectMonth]);
+
+    // 初始化一次：点击、容器自适应、卸载销毁都在这里
+    useEffect(() => {
+        const el = wrapRef.current;
+        if (!el) return undefined;
+
+        const chart = echarts.init(el);
+        chartRef.current = chart;
+
+        chart.on('click', (params) => {
+            if (params?.componentType !== 'series') return;
+            const month = seriesRef.current?.months?.[params.dataIndex];
+            if (month) clickRef.current?.(month);
+        });
+
+        // 侧栏折叠 / 窗口缩放都会改容器宽度，用 ResizeObserver 而不是 window.resize
+        const ro = new ResizeObserver(() => chart.resize());
+        ro.observe(el);
+
+        return () => {
+            ro.disconnect();
+            chart.dispose();
+            chartRef.current = null;
+        };
+    }, []);
+
+    useEffect(() => {
+        const chart = chartRef.current;
+        if (!chart || !series) return;
+        chart.setOption(buildOption(series, activeMonth), { notMerge: true });
+    }, [series, activeMonth]);
+
+    const months = series?.months || [];
+    const groups = series?.groups || [];
+    const inc = series?.inc || [];
+    const exp = series?.exp || [];
+    const hasData = months.length > 0 && (inc.some(v => v !== 0) || exp.some(v => v !== 0));
+
+    return (
+        <>
+            <div className="trend-legend">
+                {groups.map(g => (
+                    <span key={g.name} className="trend-legend-item">
+                        <i className="trend-legend-swatch" style={{ background: g.color }} />
+                        {g.name}
+                    </span>
+                ))}
+                <span className="trend-legend-item">
+                    <i className="trend-legend-line" style={{ background: C.income }} />
+                    收入
+                </span>
+                <span className="trend-legend-item">
+                    <i className="trend-legend-line" style={{ background: C.balance }} />
+                    结余
+                </span>
+            </div>
+
+            <div className="trend-canvas-wrap">
+                <div ref={wrapRef} className="trend-chart" />
+                {!hasData && <div className="trend-empty">该年度暂无收支记录</div>}
+            </div>
+        </>
+    );
+});
+
+export default TrendChart;
+

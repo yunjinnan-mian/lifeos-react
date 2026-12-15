@@ -1,47 +1,60 @@
 // ============================================================
 // Finance Pro — Dashboard 总览透视页
+// ------------------------------------------------------------
+// 信息层级（自上而下）：
+//   1. 年度总览：年度数字（收入 / 支出 / 结余 / 储蓄率）+ 年度行迹热力图
+//   2. 年度走势：12 个月支出结构 + 收入 / 结余折线（替换原"月度透视"表格）
+//   3. 月度概览：选中月的 KPI HUD + 消费排行榜
+// 年度与月度共用 utils/stats 的同一套口径，避免两处数字对不上。
 // ============================================================
 
-import { useState, useEffect, useCallback, useMemo, memo } from 'react';
+import { useState, useCallback, useMemo, memo } from 'react';
 import { useFinance } from '../index';
-import TimePills from '../components/TimePills';
+import { YearPills, MonthPills } from '../components/TimePills';
 import KpiHud from '../components/KpiHud';
 import Heatmap from '../components/Heatmap';
 import RankingList from '../components/RankingList';
-import { getCatName, getColorMap } from '../utils/catMap';
+import TrendChart from '../components/TrendChart';
+import {
+    normalizeDate, currentMonthKey,
+    getYearStats, getMonthStats, getYearTrend,
+} from '../utils/stats';
 
-// ── 派生时间状态的工具函数（免疫一切日期干扰版） ───────────────────
+// 热力图图例（结构固定，放模块级避免每次渲染重建）
+const HEATMAP_LEGEND = [
+    { cls: 'empty',   label: '无',   bg: '#E8DFC8' },
+    { cls: 'income',  label: '收入', bg: '#C6F6D5' },
+    { cls: 'expense', label: '支出', bg: '#FED7D7' },
+    { cls: 'mixed',   label: '混合', bg: '#FEEBC8' },
+];
 
-function cleanDate(d) {
-    if (!d) return '';
-    // 将可能出现的斜杠替换为横杠，并严格截取前 10 位 (YYYY-MM-DD)
-    return d.replace(/\//g, '-').substring(0, 10);
-}
+// ── 时间派生工具 ─────────────────────────────────────────
 
 /** 从 txs 中找最新一条交易的月份 */
 function getNewestMonth(txs) {
-    if (!txs.length) return new Date().toISOString().slice(0, 7);
+    if (!txs.length) return currentMonthKey();
     const newest = txs.reduce((max, t) => {
-        const cd = cleanDate(t.date);
+        const cd = normalizeDate(t.date);
         return cd > max ? cd : max;
     }, '');
-    return newest ? newest.slice(0, 7) : new Date().toISOString().slice(0, 7);
+    return newest ? newest.slice(0, 7) : currentMonthKey();
 }
 
 function getYears(txs) {
     const set = new Set();
     txs.forEach(t => {
-        const cd = cleanDate(t.date);
+        const cd = normalizeDate(t.date);
         if (cd) set.add(cd.slice(0, 4));
     });
-    if (set.size === 0) set.add(new Date().getFullYear().toString());
+    // 今年永远可选：即使还没有记录，也能切到"今年"看空面板
+    set.add(String(new Date().getFullYear()));
     return [...set].sort();
 }
 
 function getMonthsOfYear(txs, year) {
     const set = new Set();
     txs.forEach(t => {
-        const cd = cleanDate(t.date);
+        const cd = normalizeDate(t.date);
         if (cd.startsWith(year)) set.add(cd.slice(0, 7));
     });
     return [...set].sort();
@@ -50,131 +63,114 @@ function getMonthsOfYear(txs, year) {
 // ════════════════════════════════════════════════════════════
 
 const Dashboard = memo(function Dashboard({ onJumpToCategory }) {
-    // 1. 将原本的 data 重命名为 rawData 拦截下来
     const { data: rawData } = useFinance();
 
-    // 2. 核心免疫层：清洗掉所有附带的时间和斜杠，给下层提供纯净的 YYYY-MM-DD
-    // 这样底层的 Heatmap、MatrixTable 统统不需要改代码就能复活
+    // 统一日期格式：下游 Heatmap / 图表都按 YYYY-MM-DD 取值
     const data = useMemo(() => ({
         ...rawData,
-        txs: rawData.txs.map(t => ({
-            ...t,
-            date: cleanDate(t.date)
-        }))
+        txs: rawData.txs.map(t => ({ ...t, date: normalizeDate(t.date) })),
     }), [rawData]);
 
-    // ── 时间导航状态 ──────────────────────────────────────
-    const [activeMonth, setActiveMonth] = useState(() => getNewestMonth(data.txs));
-    const [activeYear,  setActiveYear]  = useState(() => getNewestMonth(data.txs).slice(0, 4));
-    const [matrixOpen,  setMatrixOpen]  = useState(true);
+    const [pickedMonth, setPickedMonth] = useState(null);
+    const newestMonth = useMemo(() => getNewestMonth(data.txs), [data.txs]);
 
-    // data 加载完成后，自动跳到最新月份
-    useEffect(() => {
-        if (data.txs.length > 0) {
-            const newest = getNewestMonth(data.txs);
-            setActiveMonth(newest);
-            setActiveYear(newest.slice(0, 4));
-        }
-    }, [data.txs.length]); // eslint-disable-line
+    // 用户没手动选过月份时，始终跟着最新数据走（数据异步加载完成后自动落到最新月），
+    // 这样不需要在 effect 里 setState 去"同步"状态。
+    const activeMonth = pickedMonth || newestMonth;
+    const activeYear  = activeMonth.slice(0, 4);
 
-    // ── TimePills 数据 ────────────────────────────────────
     const years  = useMemo(() => getYears(data.txs), [data.txs]);
     const months = useMemo(() => getMonthsOfYear(data.txs, activeYear), [data.txs, activeYear]);
 
     const handleSelectYear = useCallback((y) => {
-        setActiveYear(y);
-        // 切年后把月份切到该年最新月
         const ym = getMonthsOfYear(data.txs, y);
-        if (ym.length > 0) setActiveMonth(ym[ym.length - 1]);
+        // 该年没有任何记录时月份也归位到 1 月，避免月份标题停留在别的年份
+        setPickedMonth(ym.length > 0 ? ym[ym.length - 1] : `${y}-01`);
     }, [data.txs]);
 
-    const handleSelectMonth = useCallback((m) => {
-        setActiveMonth(m);
-        setActiveYear(m.slice(0, 4));
-    }, []);
+    const handleSelectMonth = useCallback((m) => setPickedMonth(m), []);
 
-    // ── KPI 计算 ──────────────────────────────────────────
-    const { inc, exp, bal, incCount, expCount, total } = useMemo(() => {
-        let inc = 0, exp = 0, incCount = 0, expCount = 0;
-        data.txs.forEach(t => {
-            if (t.type === 'transfer' || t.type === 'adjust') return;
-            if (t.cat2?.includes('平账') || t.cat1 === '平账') return;
-            if (!t.date?.startsWith(activeMonth)) return;
-            if (t.type === 'income') { inc += t.amount; incCount++; }
-            else { exp += t.amount; expCount++; }
-        });
-        return { inc, exp, bal: inc - exp, incCount, expCount, total: inc + exp };
-    }, [data.txs, activeMonth]);
+    // ── 统计：年度 / 月度 / 12 个月走势共用同一套口径 ──────────
+    const yearStats  = useMemo(() => getYearStats(data.txs, activeYear), [data.txs, activeYear]);
+    const monthStats = useMemo(() => getMonthStats(data.txs, activeMonth), [data.txs, activeMonth]);
+    const trend      = useMemo(
+        () => getYearTrend(data.txs, activeYear, data.cats),
+        [data.txs, activeYear, data.cats]
+    );
 
     const [y, m] = activeMonth.split('-');
     const periodLabel = `${y}年${m}月`;
+    const yearRecordCount = yearStats.incCount + yearStats.expCount;
+    const yearBalColor = yearStats.bal >= 0 ? '#1DD1A1' : '#FF6B6B';
+    // 收入/支出都按"净额"统计（退款是负数支出），极端情况下可能出现负值，
+    // 这里统一生成带符号文案，避免出现 "+-123" 这种显示。
+    const yearIncText = `${yearStats.inc >= 0 ? '+' : '-'}${Math.abs(yearStats.inc).toLocaleString()}`;
+    const yearExpText = `${yearStats.exp >= 0 ? '-' : '+'}${Math.abs(yearStats.exp).toLocaleString()}`;
+    const rateText = yearStats.rate == null ? '—' : `${Math.round(yearStats.rate * 100)}%`;
 
-    // ── KPI 状态文字 ──────────────────────────────────────
-    const balColor  = bal >= 0 ? '#1DD1A1' : '#FF6B6B';
-    const balStatus = bal > 0  ? `✅ ${periodLabel} 盈余 · 系统健康`
-                    : bal < 0  ? `⚠️ ${periodLabel} 赤字 · 资源告急`
-                    :            `— ${periodLabel} 收支持平`;
+    const monthBalColor  = monthStats.bal >= 0 ? '#1DD1A1' : '#FF6B6B';
+    const monthBalStatus = monthStats.bal > 0  ? `✅ ${periodLabel} 盈余 · 系统健康`
+                         : monthStats.bal < 0  ? `⚠️ ${periodLabel} 赤字 · 资源告急`
+                         :                       `— ${periodLabel} 收支持平`;
 
     return (
         <div>
-            {/* 时间胶囊导航 */}
-            <TimePills
+            {/* 年份是全局上下文，放页面顶部；月份条已挪到月度区块上方 */}
+            <YearPills
                 years={years}
-                months={months}
                 activeYear={activeYear}
-                activeMonth={activeMonth}
                 onSelectYear={handleSelectYear}
-                onSelectMonth={handleSelectMonth}
             />
 
-            {/* KPI Row */}
-            <div className="kpi-row">
-                <KpiHud
-                    color="#1DD1A1"
-                    icon="🏆"
-                    eng="INCOME · 收益"
-                    title="月度入账"
-                    value={inc.toLocaleString()}
-                    barPct={total > 0 ? (inc / total) * 100 : 0}
-                    status={incCount > 0 ? `${periodLabel} · 已结算 ${incCount} 笔任务` : `${periodLabel} · 暂无收益入账`}
-                />
-                <KpiHud
-                    color="#FF6B6B"
-                    icon="🔥"
-                    eng="EXPENSE · 耗损"
-                    title="资源耗损"
-                    value={exp.toLocaleString()}
-                    barPct={total > 0 ? (exp / total) * 100 : 0}
-                    status={expCount > 0
-                        ? `${periodLabel} · 消耗比 ${Math.round(total > 0 ? (exp/total)*100 : 0)}%，共 ${expCount} 笔`
-                        : `${periodLabel} · 暂无资源消耗`}
-                />
-                <KpiHud
-                    color={balColor}
-                    icon="⚡"
-                    eng="BALANCE · 存档"
-                    title="净存档值"
-                    value={(bal >= 0 ? '+' : '') + bal.toLocaleString()}
-                    barPct={inc > 0 ? (Math.abs(bal) / inc) * 100 : (bal !== 0 ? 100 : 0)}
-                    status={balStatus}
-                />
-            </div>
+            {/* ══ 年度总览：数字 + 行迹 ═══════════════════════ */}
+            <div className="card year-card">
+                <div className="card-header">
+                    <div className="title">
+                        <i className="ri-calendar-line" /> {activeYear} 年度
+                        <span className="period-badge year">YEAR</span>
+                    </div>
+                    <span className="sub-label">{yearRecordCount} 笔收支记录</span>
+                </div>
 
-            {/* 热力图 */}
-            <div style={{ display:'flex', flexWrap:'wrap', gap:24, marginBottom:24, alignItems:'start' }}>
-                <div className="card" style={{ marginBottom:0, display:'flex', flexDirection:'column', overflow:'hidden', flex:'0 0 auto', width:'auto' }}>
-                    <div className="card-header">
-                        <div className="title">🌾 年度行迹</div>
+                <div className="year-kpis">
+                    <div className="year-kpi">
+                        <div className="year-kpi-label">总收入</div>
+                        <div className="year-kpi-value" style={{ color: '#1DD1A1' }}>
+                            {yearIncText}
+                        </div>
+                        <div className="year-kpi-meta">{yearStats.incCount} 笔入账</div>
+                    </div>
+                    <div className="year-kpi">
+                        <div className="year-kpi-label">总支出</div>
+                        <div className="year-kpi-value" style={{ color: '#FF6B6B' }}>
+                            {yearExpText}
+                        </div>
+                        <div className="year-kpi-meta">{yearStats.expCount} 笔支出</div>
+                    </div>
+                    <div className="year-kpi">
+                        <div className="year-kpi-label">年度结余</div>
+                        <div className="year-kpi-value" style={{ color: yearBalColor }}>
+                            {(yearStats.bal >= 0 ? '+' : '') + yearStats.bal.toLocaleString()}
+                        </div>
+                        <div className="year-kpi-meta">
+                            {yearStats.bal > 0 ? '盈余' : yearStats.bal < 0 ? '赤字' : '收支持平'}
+                        </div>
+                    </div>
+                    <div className="year-kpi">
+                        <div className="year-kpi-label">储蓄率</div>
+                        <div className="year-kpi-value" style={{ color: '#5B9548' }}>{rateText}</div>
+                        <div className="year-kpi-meta">结余 ÷ 收入</div>
+                    </div>
+                </div>
+
+                <div className="year-block">
+                    <div className="year-block-head">
+                        年度行迹<span>每天的收入 / 支出分布</span>
                     </div>
                     <Heatmap data={data} activeYear={activeYear} />
-                    <div className="heatmap-legend" style={{ marginTop:'auto', paddingTop:10 }}>
-                        <span style={{ fontWeight:600 }}>图例：</span>
-                        {[
-                            { cls:'empty',        label:'无',   bg:'#E8DFC8' },
-                            { cls:'income',       label:'收入', bg:'#C6F6D5' },
-                            { cls:'expense',      label:'支出', bg:'#FED7D7' },
-                            { cls:'mixed',        label:'混合', bg:'#FEEBC8' },
-                        ].map(item => (
+                    <div className="heatmap-legend">
+                        <span style={{ fontWeight: 600 }}>图例：</span>
+                        {HEATMAP_LEGEND.map(item => (
                             <div key={item.cls} className="heatmap-legend-item">
                                 <div className="heatmap-legend-box" style={{ background: item.bg, borderColor: item.bg }} />
                                 {item.label}
@@ -182,110 +178,86 @@ const Dashboard = memo(function Dashboard({ onJumpToCategory }) {
                         ))}
                     </div>
                 </div>
-
             </div>
 
-            {/* 消费排行榜 + 月度透视 */}
-            <div style={{ display:'flex', gap:24, marginBottom:24 }}>
-                <div className="card" style={{ marginBottom:0, flex:'0 0 340px' }}>
-                    <div className="card-header">
-                        <div className="title">消费排行榜 (Top)</div>
+            {/* ══ 年度走势：12 个月（替换原月度透视表格）═══════ */}
+            <div className="card trend-card">
+                <div className="card-header">
+                    <div className="title">
+                        <i className="ri-line-chart-line" /> 年度走势
+                        <span className="period-badge year">YEAR</span>
                     </div>
-                    <RankingList
-                        data={data}
-                        activeMonth={activeMonth}
-                        onJumpToCategory={onJumpToCategory}
-                    />
+                    <span className="sub-label">按月 · 支出向下堆叠 + 收入 / 结余 · 点击月份切换</span>
                 </div>
-                <div className="card" style={{ marginBottom:0, flex:1, minWidth:0 }}>
-                    <div
-                        className="card-header"
-                        style={{ cursor:'pointer' }}
-                        onClick={() => setMatrixOpen(v => !v)}
-                    >
-                        <div className="title">
-                            月度透视 (The Matrix)
-                            <i className={matrixOpen ? 'ri-arrow-up-s-line' : 'ri-arrow-down-s-line'} />
-                        </div>
-                    </div>
-                    {matrixOpen && <MatrixTable data={data} activeYear={activeYear} />}
-                </div>
+                <TrendChart series={trend} activeMonth={activeMonth} onSelectMonth={handleSelectMonth} />
             </div>
+
+            {/* ══ 月度概览：月份切换 + KPI + 排行榜 ═══════════ */}
+            <div className="month-head">
+                <div className="month-title">
+                    <i className="ri-calendar-check-line" /> {periodLabel} · 月度概览
+                </div>
+                <span className="period-badge month">MONTH</span>
+            </div>
+
+            {/* 月份条放在月度内容上方，跟年份条分层 */}
+            <MonthPills
+                months={months}
+                activeMonth={activeMonth}
+                onSelectMonth={handleSelectMonth}
+            />
+
+            <div className="kpi-row">
+                <KpiHud
+                    color="#1DD1A1"
+                    icon="🏆"
+                    eng="INCOME · 收益"
+                    title="月度入账"
+                    value={monthStats.inc.toLocaleString()}
+                    barPct={monthStats.total > 0 ? (monthStats.inc / monthStats.total) * 100 : 0}
+                    status={monthStats.incCount > 0
+                        ? `${periodLabel} · 已结算 ${monthStats.incCount} 笔任务`
+                        : `${periodLabel} · 暂无收益入账`}
+                />
+                <KpiHud
+                    color="#FF6B6B"
+                    icon="🔥"
+                    eng="EXPENSE · 耗损"
+                    title="资源耗损"
+                    value={monthStats.exp.toLocaleString()}
+                    barPct={monthStats.total > 0 ? (monthStats.exp / monthStats.total) * 100 : 0}
+                    status={monthStats.expCount > 0
+                        ? `${periodLabel} · 消耗比 ${Math.round(monthStats.total > 0 ? (monthStats.exp / monthStats.total) * 100 : 0)}%，共 ${monthStats.expCount} 笔`
+                        : `${periodLabel} · 暂无资源消耗`}
+                />
+                <KpiHud
+                    color={monthBalColor}
+                    icon="⚡"
+                    eng="BALANCE · 存档"
+                    title="净存档值"
+                    value={(monthStats.bal >= 0 ? '+' : '') + monthStats.bal.toLocaleString()}
+                    barPct={monthStats.inc > 0
+                        ? (Math.abs(monthStats.bal) / monthStats.inc) * 100
+                        : (monthStats.bal !== 0 ? 100 : 0)}
+                    status={monthBalStatus}
+                />
+            </div>
+
+            <div className="card" style={{ marginBottom: 0 }}>
+                <div className="card-header">
+                    <div className="title">消费排行榜 (Top)</div>
+                    <span className="sub-label">{periodLabel}</span>
+                </div>
+                <RankingList
+                    data={data}
+                    activeMonth={activeMonth}
+                    onJumpToCategory={onJumpToCategory}
+                    layout="grid"
+                />
+            </div>
+
         </div>
     );
 });
 
 export default Dashboard;
-
-// ── 矩阵子组件 ─────────────────────────────────────────────
-function MatrixTable({ data, activeYear }) {
-    const y = activeYear || new Date().getFullYear().toString();
-    const md = Array.from({ length: 12 }, (_, i) => ({ m: i + 1, inc:0, exp:0, A:0, B:0, C:0 }));
-    let maxE = 1;
-
-    data.txs.forEach(t => {
-        if (!t.date?.startsWith(y) || t.type === 'transfer') return;
-        const mi = parseInt(t.date.split('-')[1]) - 1;
-        if (t.type === 'income') md[mi].inc += t.amount;
-        else {
-            md[mi].exp += t.amount;
-            if (t.cat1 === '生存底座')  md[mi].A += t.amount;
-            else if (t.cat1 === '生活消耗') md[mi].B += t.amount;
-            else                          md[mi].C += t.amount;
-        }
-    });
-    md.forEach(d => { if (d.exp > maxE) maxE = d.exp; });
-
-    const rows = md.filter(d => d.inc > 0 || d.exp > 0);
-
-    if (rows.length === 0) {
-        return <div style={{ textAlign:'center', color:'#aaa', padding:20 }}>该年度暂无数据</div>;
-    }
-
-    return (
-        <div style={{ overflowX:'auto' }}>
-            <table className="table">
-                <thead>
-                    <tr>
-                        <th>月份</th>
-                        <th>收入</th>
-                        <th>支出</th>
-                        <th style={{ width:'40%' }}>结构 & 明细</th>
-                        <th>结余</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {rows.map(d => {
-                        const bal = d.inc - d.exp;
-                        const barW  = Math.max((d.exp / maxE) * 100, 5);
-                        const aW = d.exp > 0 ? (d.A / d.exp) * 100 : 0;
-                        const bW = d.exp > 0 ? (d.B / d.exp) * 100 : 0;
-                        const cW = d.exp > 0 ? (d.C / d.exp) * 100 : 0;
-                        return (
-                            <tr key={d.m}>
-                                <td>{d.m}月</td>
-                                <td>{d.inc.toFixed(0)}</td>
-                                <td>{d.exp.toFixed(0)}</td>
-                                <td>
-                                    <div style={{ display:'flex', height:8, background:'#eee', width:`${barW}%`, borderRadius:4, overflow:'hidden', marginBottom:4 }}>
-                                        <div style={{ width:`${aW}%`, background:'var(--c-survive)' }} />
-                                        <div style={{ width:`${bW}%`, background:'var(--c-consume)' }} />
-                                        <div style={{ width:`${cW}%`, background:'var(--c-event)' }} />
-                                    </div>
-                                    <div style={{ fontSize:10, color:'#A0AEC0', display:'flex', gap:8 }}>
-                                        <span style={{ color:'var(--c-survive)' }}>A:{d.A.toFixed(0)}</span>
-                                        <span style={{ color:'var(--c-consume)' }}>B:{d.B.toFixed(0)}</span>
-                                        <span style={{ color:'var(--c-event)' }}>C:{d.C.toFixed(0)}</span>
-                                    </div>
-                                </td>
-                                <td style={{ color: bal >= 0 ? 'var(--c-income)' : 'var(--c-survive)', fontWeight:600 }}>
-                                    {bal.toFixed(0)}
-                                </td>
-                            </tr>
-                        );
-                    })}
-                </tbody>
-            </table>
-        </div>
-    );
-}

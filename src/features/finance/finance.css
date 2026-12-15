@@ -401,6 +401,12 @@
     border-right: 1px solid rgba(255,255,255,0.07);
     margin-right: 2px;
 }
+.finance-root .time-pill-empty{
+    font-size: 10px;
+    color: rgba(255,255,255,0.2);
+    padding: 5px 6px;
+    font-family: var(--font-pixel);
+}
 .finance-root .time-pill{
     padding: 4px 11px;
     border-radius: 4px;
@@ -576,10 +582,10 @@
 .finance-root .heatmap-months{ position: relative; height: 24px; margin-bottom: 5px; font-size: 11px; color: #718096; min-width: max-content; }
 .finance-root .heatmap-month{ position: absolute; bottom: 0; transform: translateX(-50%); white-space: nowrap; font-weight: 600; }
 .finance-root .heatmap-divider{ position: absolute; top: 25px; bottom: 0; border-left: 1px dashed #E2E8F0; pointer-events: none; z-index: 0; }
-.finance-root .heatmap-row{ display: flex; gap: 3px; align-items: center; min-width: max-content; z-index: 1; }
+.finance-root .heatmap-row{ display: flex; gap: var(--hm-gap, 3px); align-items: center; min-width: max-content; z-index: 1; }
 .finance-root .heatmap-weekday{ width: 28px; font-size: 11px; color: var(--text-sub); text-align: right; margin-right: 5px; }
-.finance-root .heatmap-days{ display: flex; gap: 3px; flex-wrap: nowrap; }
-.finance-root .heatmap-cell{ width: 14px; height: 14px; border-radius: 3px; cursor: pointer; transition: all 0.2s; border: 1px solid transparent; }
+.finance-root .heatmap-days{ display: flex; gap: var(--hm-gap, 3px); flex-wrap: nowrap; }
+.finance-root .heatmap-cell{ width: var(--hm-cell, 14px); height: var(--hm-cell, 14px); border-radius: 3px; cursor: pointer; transition: all 0.2s; border: 1px solid transparent; }
 .finance-root .heatmap-cell:hover{ transform: scale(1.2); box-shadow: 0 2px 8px rgba(0,0,0,0.2); z-index: 10; border-color: #A0AEC0; }
 .finance-root .heatmap-cell.empty{ background: #E8DFC8; border-color: #E8DFC8; }
 .finance-root .heatmap-cell.income{ background: #C6F6D5; border-color: #C6F6D5; }
@@ -1176,6 +1182,152 @@
 .finance-root .settings-inline-input:focus{ border-color: var(--primary); box-shadow: 0 0 0 2px rgba(90,150,130,0.15); }
 
 /* ć°ĺťşäşçş§čĄ */
+
+/* ══════════════════════════════════════════════════════════
+   Dashboard — 年度 / 月度分区
+   年度：浅色年报卡（大数字 + 行迹 + 趋势）
+   月度：沿用暗色 KPI HUD，用区块标题 + MONTH 徽标区分层级
+   ══════════════════════════════════════════════════════════ */
+
+/* 大卡片不做悬浮抬升，避免整块内容跟手抖动 */
+.finance-root .year-card:hover,
+.finance-root .trend-card:hover{ transform: none; box-shadow: var(--shadow); }
+
+.finance-root .period-badge{
+    font-family: var(--font-pixel);
+    font-size: 9px;
+    letter-spacing: 1.5px;
+    padding: 2px 7px;
+    margin-left: 8px;
+    border-radius: 4px;
+    vertical-align: middle;
+    white-space: nowrap;
+}
+.finance-root .period-badge.year{ background: #2C1A0E; color: #F5D68A; }
+.finance-root .period-badge.month{ background: #F0E4CB; color: #8B7355; }
+
+.finance-root .sub-label{
+    font-size: 11px;
+    color: var(--text-sub);
+    font-family: var(--font-pixel);
+    letter-spacing: 0.5px;
+}
+
+/* ── 年度 KPI 条 ───────────────────────────────────────── */
+/* 一整块柔和底色，不做格线/描边：四个数字靠留白分组即可 */
+.finance-root .year-kpis{
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px 32px;
+    padding: 18px 22px;
+    border-radius: 14px;
+    background: #FBF2DF;
+}
+.finance-root .year-kpi{ min-width: 0; }
+.finance-root .year-kpi-label{
+    font-family: var(--font-pixel);
+    font-size: 10px;
+    letter-spacing: 1.5px;
+    color: var(--text-sub);
+    text-transform: uppercase;
+}
+.finance-root .year-kpi-value{
+    font-size: 27px;
+    font-weight: 800;
+    letter-spacing: -0.5px;
+    margin: 4px 0 4px;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.1;
+}
+.finance-root .year-kpi-meta{ font-size: 11px; color: var(--text-sub); }
+
+/* 年度区块与热力图之间只用留白分隔，不再画细分割线 */
+.finance-root .year-block{ margin-top: 22px; }
+
+.finance-root .year-block-head{
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    margin-bottom: 10px;
+    font-family: var(--font-pixel);
+    font-size: 11px;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    color: var(--text-sub);
+}
+.finance-root .year-block-head span{
+    font-family: var(--font-stack);
+    font-size: 11px;
+    letter-spacing: 0;
+    text-transform: none;
+    color: #A08A6A;
+}
+
+/* ── 年度走势图 ────────────────────────────────────────── */
+.finance-root .trend-legend{
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 14px;
+    margin: 0 0 8px;
+    font-size: 11px;
+    color: var(--text-sub);
+}
+.finance-root .trend-legend-item{ display: inline-flex; align-items: center; gap: 5px; }
+.finance-root .trend-legend-swatch{ width: 9px; height: 9px; border-radius: 2px; display: inline-block; }
+.finance-root .trend-legend-line{ width: 14px; height: 2px; border-radius: 1px; display: inline-block; }
+
+.finance-root .trend-canvas-wrap{ position: relative; }
+.finance-root .trend-chart{ width: 100%; height: 250px; }
+.finance-root .trend-empty{
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    color: #A0AEC0;
+    pointer-events: none;
+}
+
+/* ── 月度区块标题 ──────────────────────────────────────── */
+.finance-root .month-head{
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 4px 0 10px;
+}
+
+/* 月份条属于月度区块，跟顶部年份条分开；间距比默认更紧 */
+.finance-root .time-nav-wrap.month-pills{ margin-bottom: 14px; }
+.finance-root .month-title{
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 15px;
+    font-weight: 800;
+    letter-spacing: 0.3px;
+    color: var(--text-main);
+}
+.finance-root .month-title i{ color: var(--primary); }
+
+/* 排行榜铺满月度卡片：宽屏两/三列，窄屏单列 */
+.finance-root #category-ranking-list.rank-grid{
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    gap: 0 28px;
+    overflow: visible;
+    padding-right: 0;
+}
+
+@media (max-width: 900px){
+    .finance-root .year-kpis{ grid-template-columns: repeat(2, 1fr); }
+}
+@media (max-width: 520px){
+    .finance-root .year-kpis{ grid-template-columns: 1fr; }
+    .finance-root .year-kpi-value{ font-size: 20px; }
+    .finance-root .trend-chart{ height: 210px; }
+}
+
 .finance-root .settings-new-cat-row{ display: flex; gap: 8px; align-items: center; margin: 8px 0 12px; padding: 8px; background: #F8FAFB; border-radius: 8px; border: 1px dashed #D0D5DD; }
 
 /* ĺžć éćŠĺ¨ */

@@ -5,7 +5,7 @@
 import { memo } from 'react';
 import { getCatName, getColorMap } from '../utils/catMap';
 
-function RankingList({ data, activeMonth, onJumpToCategory }) {
+function RankingList({ data, activeMonth, onJumpToCategory, layout = 'list' }) {
     // 统计当月各 cat2 支出
     const catMap = {};
     let totalExp = 0;
@@ -26,7 +26,7 @@ function RankingList({ data, activeMonth, onJumpToCategory }) {
     }
 
     return (
-        <div id="category-ranking-list">
+        <div id="category-ranking-list" className={layout === 'grid' ? 'rank-grid' : ''}>
             {sorted.map(([catId, val], idx) => {
                 const displayName = getCatName(data.cats, catId);
                 const pct = totalExp > 0 ? (val / totalExp * 100).toFixed(1) : 0;

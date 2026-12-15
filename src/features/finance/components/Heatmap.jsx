@@ -12,6 +12,56 @@ const TIP_GAP_Y = 10;    // 相对格子的垂直抬升
 const TIP_WIDTH = 175;   // 估算宽度（含 5px 间距），超出视口右缘时向左翻转
 const TIP_EDGE  = 8;     // 距离视口边缘的最小留白
 
+// 格子尺寸自适应：优先铺满容器；宽度不够时「先收紧间隙、再缩小格子」，
+// 目标是半屏窗宽也不再出现横向滚动条（手机等极窄宽度才回落到最小格子 + 滚动）。
+const FIT_MIN_CELL    = 4;    // 硬下限：再小就只剩色块了；常规半屏不会走到这里
+const FIT_MAX_CELL    = 24;   // 上限：避免超宽屏行迹过高
+const COMFORT_CELL    = 8;    // 选间隙的目标：格子至少 8px 才接受当前间隙
+const GAP_STEPS       = [3, 2, 1];
+const FIT_SAFETY_PX   = 2;    // 预留 2px，防亚像素舍入把 scrollWidth 撑大
+const WEEKDAY_LABEL_W = 28;   // .heatmap-weekday 宽度
+const WEEKDAY_LABEL_MR = 5;   // .heatmap-weekday 右外边距
+
+/**
+ * 计算让整行刚好铺满容器的格子边长。
+ * 布局关系：星期列(28 + 5) + row gap + 周数 * cell + (周数-1) * gap = 容器内容宽度
+ * 取 0.1px 精度并向下取整：宁可差不到 1px 的留白，也不能因为四舍五入多出
+ * 半点像素把 scrollWidth 撑大、凭空冒出横向滚动条。
+ */
+function fitCellSize(container, weekCount) {
+    const fallbackGap = GAP_STEPS[GAP_STEPS.length - 1];
+    const fallback = {
+        cell: FIT_MIN_CELL,
+        gap: fallbackGap,
+        colWidth: FIT_MIN_CELL + fallbackGap,
+        leftOffset: WEEKDAY_LABEL_W + WEEKDAY_LABEL_MR + fallbackGap,
+    };
+    if (!container || weekCount <= 0) return fallback;
+
+    const cs = getComputedStyle(container);
+    const innerWidth = container.clientWidth
+        - (parseFloat(cs.paddingLeft) || 0)
+        - (parseFloat(cs.paddingRight) || 0)
+        - FIT_SAFETY_PX;
+
+    let chosen = { gap: fallbackGap, leftOffset: fallback.leftOffset, raw: 0 };
+    for (const gap of GAP_STEPS) {
+        const leftOffset = WEEKDAY_LABEL_W + WEEKDAY_LABEL_MR + gap;
+        const available = innerWidth - leftOffset - (weekCount - 1) * gap;
+        chosen = { gap, leftOffset, raw: available / weekCount };
+        if (chosen.raw >= COMFORT_CELL) break;
+    }
+
+    const clamped = Math.max(FIT_MIN_CELL, Math.min(FIT_MAX_CELL, chosen.raw));
+    const cell = Math.floor(clamped * 10) / 10;
+    return {
+        cell,
+        gap: chosen.gap,
+        colWidth: cell + chosen.gap,
+        leftOffset: chosen.leftOffset,
+    };
+}
+
 function Heatmap({ data, activeYear }) {
     const containerRef = useRef(null);
     const [tooltip, setTooltip] = useState({ visible: false, html: '', x: 0, y: 0 });
@@ -71,8 +121,13 @@ function Heatmap({ data, activeYear }) {
             }
         }
 
-        // ── 月份标签定位 ──────────────────────────────────
-        const colWidth = 17, leftOffset = 36;
+        // ── 格子尺寸 + 月份标签定位 ─────────────────────────
+        // 先量容器宽度再算格子边长：优先铺满，宽度不够时先缩间隙再缩格子，
+        // 保证半屏也不出现横向滚动条；只有极窄宽度才回落并允许滚动。
+        const { cell, gap, colWidth, leftOffset } = fitCellSize(container, weeks.length);
+        container.style.setProperty('--hm-cell', `${cell}px`);
+        container.style.setProperty('--hm-gap', `${gap}px`);
+
         const monthRanges = {};
         weeks.forEach((week, index) => {
             const validDay = week.find(d => d?.date);
@@ -84,12 +139,18 @@ function Heatmap({ data, activeYear }) {
         });
 
         // ── 构建 DOM ──────────────────────────────────────
+        // 格子被压小时，月份标签会互相重叠：月宽不足 30px 时改为只标 1/4/7/10 月，
+        // 分隔线仍然每月都画，月份节奏不会丢。
+        const showAllMonths = colWidth * 4.35 >= 30;
+
         let html = '<div class="heatmap-months">';
         const monthNames = ['1月','2月','3月','4月','5月','6月','7月','8月','9月','10月','11月','12月'];
         Object.keys(monthRanges).forEach(key => {
             const m = parseInt(key), range = monthRanges[m];
             const centerPos = ((range.start + range.end) / 2 * colWidth) + leftOffset;
-            html += `<div class="heatmap-month" style="left:${centerPos}px">${monthNames[m]}</div>`;
+            if (showAllMonths || m % 3 === 0) {
+                html += `<div class="heatmap-month" style="left:${centerPos}px">${monthNames[m]}</div>`;
+            }
             if (m > 0) {
                 const linePos = (range.start * colWidth) + leftOffset - (colWidth / 2);
                 html += `<div class="heatmap-divider" style="left:${linePos}px"></div>`;
@@ -117,6 +178,8 @@ function Heatmap({ data, activeYear }) {
             });
             html += '</div></div>';
         }
+        // DOM 即将整体替换，旧格子的 mouseleave 不会再触发 → 主动收起 tooltip
+        setTooltip(prev => (prev.visible ? { ...prev, visible: false } : prev));
         container.innerHTML = html;
 
         // ── 绑定 tooltip 事件 ─────────────────────────────
@@ -164,6 +227,32 @@ function Heatmap({ data, activeYear }) {
     }, [data, activeYear]);
 
     useEffect(() => { buildHeatmap(); }, [buildHeatmap]);
+
+    // 容器宽度变化（侧栏折叠 / 窗口缩放 / 布局切换）时重算格子尺寸。
+    // 防抖 150ms：侧栏折叠有 0.25s 过渡动画，逐帧重建 innerHTML 会白白抖动。
+    useEffect(() => {
+        const el = containerRef.current;
+        if (!el) return undefined;
+
+        let timer = 0;
+        let lastWidth = el.clientWidth;
+
+        const observer = new ResizeObserver(() => {
+            clearTimeout(timer);
+            timer = setTimeout(() => {
+                const width = el.clientWidth;
+                if (Math.abs(width - lastWidth) < 2) return;  // 只关心宽度变化
+                lastWidth = width;
+                buildHeatmap();
+            }, 150);
+        });
+        observer.observe(el);
+
+        return () => {
+            observer.disconnect();
+            clearTimeout(timer);
+        };
+    }, [buildHeatmap]);
 
     return (
         <>
