@@ -1,0 +1,38 @@
+// Gemini Echo — 模块级常量。
+// 所有行为参数只在这里改，业务代码里不要散落魔数（与原 gemini_echo.html §1 对齐）。
+
+/** 数据集合：会话元数据与分组都写在 notes 集合里，用 domain/type 区分。 */
+export const ECHO_COLLECTION = 'notes';
+export const ECHO_DOMAIN = 'explore';
+export const ECHO_TYPES = {
+    session: 'gemini_echo_session',
+    group: 'gemini_echo_group',
+};
+
+export const ECHO_CONFIG = {
+    SCROLL: {
+        EST_ITEM_HEIGHT: 260, // 未测量条目的预估高度 (px)
+        OVERSCAN: 6,          // 视口上下各额外保留的渲染条目数
+    },
+    IMAGE: {
+        MAX_DIMENSION: 1600,   // 本地兜底压缩：最长边上限 (px)
+        JPEG_QUALITY: 0.82,    // 本地兜底压缩质量
+        UPLOAD_MAX_WIDTH: 800, // 上传前 WebP 压缩：最长边上限 (px)
+        UPLOAD_QUALITY: 0.75,  // 上传前 WebP 压缩质量
+        UPLOAD_PRE_MAX: 2048,  // 上传前第一级缩放上限 (px)
+    },
+    TIMING: {
+        SEARCH_DEBOUNCE: 300,   // 搜索输入防抖 (ms)
+        CLICK_DELAY: 250,       // 单击/双击冲突消歧延迟 (ms)
+        SAVE_DEBOUNCE: 800,     // System Prompt 保存防抖 (ms)
+        SAVE_FLASH: 1200,       // System Prompt 保存闪烁持续时长 (ms)
+        NAVIGATE_THROTTLE: 300, // 搜索结果上下翻页的连击节流 (ms)
+        TOAST: 3000,            // 默认 Toast 时长 (ms)
+    },
+    SEARCH: {
+        EXCERPT_BEFORE: 60,        // 全局搜索摘要：关键词前保留字符数
+        EXCERPT_AFTER: 80,         // 全局搜索摘要：关键词后保留字符数
+        TRANSLATE_MAX_CHARS: 4000, // 发送至翻译服务的最大字符数
+    },
+    THEME_KEY: 'theme',
+};

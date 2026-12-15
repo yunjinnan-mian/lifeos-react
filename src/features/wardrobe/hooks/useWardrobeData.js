@@ -76,8 +76,14 @@ export function useWardrobeData() {
       setItems(snap.docs.map(d => ({ id: d.id, ...d.data() })));
     }, () => { });
 
+    // 对话存档（Gemini Echo）的会话/分组也写在 notes 集合里，这里精确排除，
+    // 避免它们冒充“搭配笔记”；同时不会误伤没有 module 字段的历史笔记。
     const unsubNotes = onSnapshot(collection(db, 'notes'), snap => {
-      setNotes(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+      setNotes(
+        snap.docs
+          .map(d => ({ id: d.id, ...d.data() }))
+          .filter(n => !(n.domain === 'explore' && String(n.type || '').startsWith('gemini_echo')))
+      );
     }, () => { });
 
     return () => {

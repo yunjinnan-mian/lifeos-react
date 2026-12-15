@@ -9,7 +9,7 @@ const WEEKDAYS = ['星期日', '星期一', '星期二', '星期三', '星期四
 const ENTRIES = [
   { index: '01', key: 'wardrobe', name: '衣橱', tone: 'wardrobe', to: '/wardrobe' },
   { index: '02', key: 'finance', name: '理财', tone: 'finance', to: '/finance' },
-  { index: '03', key: 'echo', name: '对话存档', tone: 'echo', to: null },
+  { index: '03', key: 'echo', name: '对话存档', tone: 'echo', to: '/echo' },
 ];
 
 function greetingOf(hour) {
@@ -33,8 +33,8 @@ export default function HomePage() {
 
   const handleEntry = (entry) => {
     if (entry.to) navigate(entry.to);
-    else window.open('/gemini_echo.html', '_blank');
   };
+
 
   return (
     <div className="home-scope">

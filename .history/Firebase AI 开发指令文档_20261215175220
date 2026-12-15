@@ -1,0 +1,678 @@
+Firebase AI 开发指令文档
+
+
+════════════════════════
+第一步：必须整合的 Firebase 初始化代码
+════════════════════════
+
+
+── HTML 工具（CDN 写法）────────────────────────────────────────
+
+每一个新 HTML 工具，都必须使用以下配置初始化 Firebase，使用 Web SDK v9 模块化写法：
+
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/12.9.0/firebase-app.js";
+import { getFirestore, collection, doc, getDoc, onSnapshot, setDoc, deleteDoc, writeBatch, query, where } from "https://www.gstatic.com/firebasejs/12.9.0/firebase-firestore.js";
+import { getStorage, ref, uploadBytes, getDownloadURL, deleteObject } from "https://www.gstatic.com/firebasejs/12.9.0/firebase-storage.js";
+
+
+const firebaseConfig = {
+  apiKey: "AIzaSyCq0apieaxh4xaAoJBJ5Evam_jnNOr8yBw",
+  authDomain: "gen-lang-client-0378444111.firebaseapp.com",
+  projectId: "gen-lang-client-0378444111",
+  storageBucket: "gen-lang-client-0378444111.firebasestorage.app",
+  messagingSenderId: "440342290540",
+  appId: "1:440342290540:web:894148c0d604d2eaa33849"
+};
+
+
+const app = initializeApp(firebaseConfig);
+const db = getFirestore(app);
+const storage = getStorage(app);
+</script>
+
+
+按需 import 说明：
+- 只用 Firestore 时，可省略 Storage 相关 import（反之亦然）
+- 需要批量写/删时，必须额外引入 writeBatch
+- 乐观更新流程中需要竞态校验时，必须引入 getDoc
+- writeBatch 可减少多文档操作的网络往返次数，删除一个领域下的所有物品时必须用它
+
+
+── React / Vite 项目（npm 写法）───────────────────────────────
+
+Content Studio 等 React 项目使用 npm 安装 firebase，初始化集中在 src/lib/firebase.js：
+
+// src/lib/config.js
+export const firebaseConfig = {
+  apiKey: "AIzaSyCq0apieaxh4xaAoJBJ5Evam_jnNOr8yBw",
+  authDomain: "gen-lang-client-0378444111.firebaseapp.com",
+  projectId: "gen-lang-client-0378444111",
+  storageBucket: "gen-lang-client-0378444111.firebasestorage.app",
+  messagingSenderId: "440342290540",
+  appId: "1:440342290540:web:894148c0d604d2eaa33849"
+}
+
+// src/lib/firebase.js
+import { initializeApp } from 'firebase/app'
+import { getFirestore, collection, doc, onSnapshot,
+         setDoc, deleteDoc, addDoc, getDocs, getDoc,
+         serverTimestamp, query, orderBy } from 'firebase/firestore'
+import { getStorage, ref as sRef, uploadBytes,
+         getDownloadURL, deleteObject } from 'firebase/storage'
+import { firebaseConfig } from './config.js'
+
+const app = initializeApp(firebaseConfig)
+export const db = getFirestore(app)
+export const storage = getStorage(app)
+
+// 所有业务操作通过 DB 对象暴露，禁止在组件里直接调用 Firebase API
+export const DB = {
+  // ... 见第四步
+}
+
+禁止在组件或 hook 里 import firebase/firestore 直接调用，统一走 DB 层。
+
+
+
+
+════════════════════════
+第二步：删除数据的铁律——连根拔起，绝不留垃圾
+════════════════════════
+
+
+所有删除按钮必须同时完成两件事：从 Firestore 删除文档 + 从 Storage 删除对应图片。
+不允许只删其中一个。所有删除操作必须封装在 DB 层，控制器函数禁止直接调用 Firebase API。
+
+
+⚠️ 定位 Storage 文件的字段规范：
+  - 使用 photoUrl（完整下载 URL）定位并删除 Storage 文件
+  - 不使用 photoStoragePath，Content Studio 统一以 photoUrl 为准
+
+
+──────────────────────────────────────────────
+2-A 单条删除（最常用）
+──────────────────────────────────────────────
+
+
+// DB 层声明（item 对象须含 id、photoUrl 字段）
+deleteItemCompletely: async (item) => {
+  await deleteDoc(doc(db, 'items', item.id));
+  if (item.photoUrl) {
+    try { await deleteObject(sRef(storage, item.photoUrl)); } catch(e) {}
+  }
+},
+
+
+// 控制器调用示例
+async function handleDelete(item) {
+  const ok = await showConfirm('确定删除？将同时移除图片，不可恢复。');
+  if (!ok) return;
+  await DB.deleteItemCompletely(item);
+}
+
+
+──────────────────────────────────────────────
+2-B 批量删除（领域/分组级删除时必用）
+──────────────────────────────────────────────
+
+
+// DB 层声明
+deleteItemsBatchCompletely: async (itemList) => {
+  // ⚠️ Firebase writeBatch 硬性上限：一个 batch 最多 500 个操作。
+  // 超过时会直接抛出异常，导致只删一半。必须分块处理。
+  const CHUNK = 500;
+  for (let i = 0; i < itemList.length; i += CHUNK) {
+    const chunk = itemList.slice(i, i + CHUNK);
+    const batch = writeBatch(db);
+    chunk.forEach(item => batch.delete(doc(db, 'items', item.id)));
+    await batch.commit();
+  }
+
+
+  // Storage 并行删除，比串行 await 快 N 倍；单个失败不影响其他
+  await Promise.all(
+    itemList.map(item =>
+      item.photoUrl
+        ? deleteObject(sRef(storage, item.photoUrl)).catch(() => {})
+        : Promise.resolve()
+    )
+  );
+},
+
+
+// 控制器调用示例（删除整个区域时）
+const toDelete = items.filter(i => i.zoneId === targetZoneId);
+await DB.deleteItemsBatchCompletely(toDelete);
+
+
+──────────────────────────────────────────────
+2-C 乐观写入回滚专用删除（仅 Firestore，无 Storage）
+──────────────────────────────────────────────
+
+
+使用场景：createItem 成功后，后续 uploadPhoto 失败，需要撤销 Firestore 占位文档。
+此时 photoUrl 尚未写入（值为空字符串），Storage 里没有对应文件，
+不需要也不应该调用 deleteItemCompletely 或 deleteItemsBatchCompletely。
+
+
+// DB 层声明（deleteItemCompletely 的子集）
+deleteItemById: (id) => deleteDoc(doc(db, 'items', id)),
+
+
+// 控制器中的回滚写法
+try { await DB.deleteItemById(id); } catch(e) { console.error('回滚失败', e); }
+
+
+⚠️ 限制：deleteItemById 只允许用于"photoUrl 确认为空"的回滚场景。
+   有图片的条目删除，必须走 deleteItemCompletely，绝不允许用此方法绕过 Storage 清理。
+
+
+
+
+════════════════════════
+第三步：图片处理规范（防损耗机制）
+════════════════════════
+
+
+任何包含图片上传功能的工具，绝对禁止直接上传原图。
+必须使用前端 JavaScript（Canvas API）在用户设备本地压缩后再上传。
+
+
+──────────────────────────────────────────────
+3-A 压缩格式与参数规范
+──────────────────────────────────────────────
+
+
+格式：优先使用 image/webp（同等体积画质更好），浏览器不支持时降级为 image/jpeg
+最终宽度：800px（高度等比缩放）
+压缩质量：WebP 用 0.75（等效 JPEG 0.65 的体积），JPEG 用 0.7 或更低
+目标体积：100KB～200KB 级别
+Storage 文件名：{itemId}.webp（已从旧规范的 .jpg 更新为 .webp）
+
+
+──────────────────────────────────────────────
+3-B 标准两级压缩函数（所有工具直接复用此版本）
+──────────────────────────────────────────────
+
+
+// 参数说明：
+//   maxW    — 最终目标宽度（默认 800px）
+//   quality — 压缩质量（默认 0.75）
+//   preMax  — iOS OOM 防护阈值：原图超此像素先预缩（默认 2048）
+//
+// 为什么用 ObjectURL 而不是 FileReader.readAsDataURL？
+//   readAsDataURL 会把整个文件读入内存并转成 Base64 字符串，
+//   体积比原文件大约 33%。10MB 原图 → 13MB+ 字符串，在 iOS Safari
+//   低内存设备上，这个字符串本身就足以触发 OOM，第一级预缩根本没机会执行。
+//   URL.createObjectURL 只生成一个内存指针，不读取文件内容，
+//   内存占用几乎为 0，图片加载后立即 revoke 即可。
+//
+// 为什么需要两级压缩？
+//   第一级先把超大图缩到安全尺寸（防 canvas.drawImage OOM），
+//   第二级再压到最终目标尺寸。
+
+
+function compressWebP(file, maxW = 800, quality = 0.75, preMax = 2048) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const objectUrl = URL.createObjectURL(file); // 零内存损耗，不读文件内容
+
+
+    img.onload = () => {
+      URL.revokeObjectURL(objectUrl); // 图片加载后立即释放指针
+
+
+      let w = img.width, h = img.height;
+
+
+      // ── 第一级：超大原图预缩（iOS OOM 防护）──────────
+      if (w > preMax || h > preMax) {
+        const s = Math.min(preMax / w, preMax / h);
+        w = w * s | 0;
+        h = h * s | 0;
+      }
+
+
+      // ── 第二级：限制最长边不超过 maxW（包围盒判断）────
+      // 只判断宽度会漏掉超高的竖拍图/长截图（如宽 500 高 4000），
+      // 取最长边缩放，横竖图都能正确处理。
+      if (w > maxW || h > maxW) {
+        if (w > h) { h = h * maxW / w | 0; w = maxW; }
+        else        { w = w * maxW / h | 0; h = maxW; }
+      }
+
+
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+
+
+      // 优先 WebP，浏览器不支持时自动降级为 JPEG
+      canvas.toBlob(blob => {
+        if (blob) return resolve(blob);
+        canvas.toBlob(b2 => b2 ? resolve(b2) : reject('compress fail'), 'image/jpeg', quality);
+      }, 'image/webp', quality);
+    };
+
+
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject('image load fail');
+    };
+
+
+    img.src = objectUrl;
+  });
+}
+
+
+// ── 用法 ──────────────────────────────────────────────────────
+const compressedBlob = await compressWebP(originalFile);
+const storageRef = ref(storage, `items/${itemId}.webp`);
+await uploadBytes(storageRef, compressedBlob);
+const downloadUrl = await getDownloadURL(storageRef);
+
+
+──────────────────────────────────────────────
+3-C 完整上传流程（DB 层封装）
+──────────────────────────────────────────────
+
+
+// DB 层声明
+uploadPhoto: async (path, blob) => {
+  const sr = ref(storage, path);
+  await uploadBytes(sr, blob);
+  return getDownloadURL(sr);
+},
+
+
+// 控制器调用示例
+const blob = await compressWebP(file);
+const url = await DB.uploadPhoto(`items/${id}.webp`, blob);
+await DB.patchItem(id, { photoUrl: url, photoStoragePath: `items/${id}.webp` });
+
+
+
+
+════════════════════════
+第四步：DB 层规范——所有 Firebase 操作的唯一入口
+════════════════════════
+
+
+所有工具必须将 Firebase 操作封装在一个 DB 对象中。
+控制器函数（按钮回调、事件处理）只能调用 DB.xxx()，禁止直接使用 setDoc / deleteDoc 等 API。
+
+
+// 完整 DB 层模板（各工具按需裁剪）
+const DB = {
+  // ── Firestore CRUD ──────────────────────────────────────
+  createItem:   (id, data)  => setDoc(doc(db, 'items', id), data),
+  patchItem:    (id, patch) => setDoc(doc(db, 'items', id), patch, { merge: true }),
+  getItem:      (id)        => getDoc(doc(db, 'items', id)),
+
+
+  // ── 删除（见第二步详细说明）──────────────────────────────
+  deleteItemCompletely,         // 单条，含图片
+  deleteItemsBatchCompletely,   // 批量，含图片
+  deleteItemById,               // 仅 Firestore，回滚专用
+  deletePhoto,                  // 仅 Storage，替换图片时用
+
+
+  // ── 应用级配置（studio_config 集合）────────────────────────
+  // 用于存储跨会话的应用状态，如页面排序顺序、用户偏好等
+  // key 为文档 ID，value 存在 { value: ... } 字段中
+  getConfig: async (key) => {
+    const snap = await getDoc(doc(db, 'studio_config', key))
+    return snap.exists() ? snap.data().value : null
+  },
+  saveConfig: (key, value) =>
+    setDoc(doc(db, 'studio_config', key), { value }),
+
+
+  // ── Storage ──────────────────────────────────────────────
+  uploadPhoto: async (path, blob) => {
+    const sr = ref(storage, path);
+    await uploadBytes(sr, blob);
+    return getDownloadURL(sr);
+  },
+
+
+  // ── Config（工具级配置）──────────────────────────────────
+  saveConfig: (key, data) => setDoc(doc(db, 'config', key), data),
+};
+
+
+
+
+════════════════════════
+第五步：数据结构 · Collections 总览
+════════════════════════
+
+
+设计原则：按数据的本质类型分 collection，不按工具分。
+同一个 Firebase 项目被所有 HTML 工具共享，用 domain 字段区分数据来源，查询时加 where 过滤。
+
+
+⚠️ 铁律：仅允许使用本宪法中预设的 7 个顶级 Collection。
+   任何情况下都绝对不准创造新的 Collection。找不到合适的硬塞一个抽屉也行。
+
+
+
+
+📦 Firebase Project: gen-lang-client-0378444111
+│
+├── config/                          # 全局与工具级配置
+│   ├── functional                   # 衣橱功能层状态（已在用）
+│   ├── itemMapZones                 # 物品地图·领域配置（已在用）
+│   │   // 结构：{ zones: [ { id, name, emoji, gridX, gridY, cats: [{id, emoji}] } ] }
+│   ├── profile                      # 个人信息（预留）
+│   └── domains                      # 生活域排序/开关（预留）
+│
+│   ⚠️ config 命名规范：各工具新增专用 key 时，使用驼峰工具名（如 itemMapZones、
+│      wardrobeFunctional）。在本文档的「各工具对应的 Collection」表格中登记。
+│      config 不存业务数据，只存配置/状态类信息。
+│
+├── items/                           # 所有实物（耐用品 + 消耗品统一放这里）
+│   └── {itemId}
+│       │
+│       │   // ── 核心字段（所有工具必填）────────────────────────────
+│       ├── domain         string    # 所属生活域（见枚举表，铁律见下方）
+│       │   // ⚠️ 核心铁律：domain 只能填写本文件定义的枚举值
+│       │   // （wardrobe / home / food / transport / supplies / network / health / explore）
+│       ├── name           string    # 物品名称
+│       ├── photoUrl       string    # Firebase Storage 完整下载 URL（用于展示）
+│       ├── photoStoragePath string  # Storage 相对路径，如 items/item_xxx.webp（用于删除）
+│       │   // ⚠️ 两个字段都必须存，用途不同：
+│       │   //   photoStoragePath → 删除操作的定位依据（稳定，不受 Token 变化影响）
+│       │   //   photoUrl        → 图片展示的 src（完整 URL，含访问 Token）
+│       │   //   创建时先写空字符串占位，上传完成后 patch 补全。
+│       ├── note           string    # 备注/描述（通用）
+│       ├── createdAt      string    # 创建时间，格式：new Date().toISOString()
+│       └── updatedAt      string    # 最后修改时间，格式同上
+│       │
+│       │   // ── 耐用品字段 ───────────────────────────────────────
+│       ├── isConsumable   boolean   # false = 耐用品
+│       ├── type           string    # 具体类型，由各工具自定义
+│       ├── vibe           string    # 主观评价：love / ok / retire
+│       ├── usageFrequency string    # 使用频率：daily / weekly / monthly / seasonal / rarely
+│       ├── usage          string    # 使用方法/使用场景说明（自由文本）
+│       │
+│       │   // ── 消耗品专用字段（isConsumable=true 时填写）──────────
+│       ├── isConsumable   boolean   # true = 消耗品
+│       ├── unit           string    # 单位：包/瓶/袋/个
+│       ├── cycleEstimate  string    # 预估消耗周期：「2周」「1个月」
+│       ├── status         string    # 库存状态：ok / low / out
+│       └── lastBought     string    # 上次购买日期（ISO 字符串）
+│       │
+│       │   // ── 工具私有字段区 ──────────────────────────────────
+│       ├── zoneId         string    # 所属领域 ID（物品地图）
+│       ├── categoryId     string    # 领域内分类 ID（物品地图）
+│       └── typeId         string    # 预留类型 ID
+│
+├── transactions/                    # 财务流水
+├── projects/                        # 项目/事项
+├── tasks/                           # 任务（挂在项目下）
+├── notes/                           # 通用笔记
+└── logs/                            # 行为日志（健康/习惯，预留）
+
+
+
+
+─────────────────────────
+生活域（domain）枚举
+─────────────────────────
+
+
+domain 值      含义            对应工具
+────────────────────────────
+wardrobe       衣物            衣橱工具 ✅
+home           住所相关        物品地图 ✅
+food           食物            —
+transport      交通            财务管理 ✅
+supplies       日用品          物品地图 ✅
+network        通讯            财务管理 ✅
+health         健康            —
+explore        娱乐/爱好       项目管理 ✅ / 物品地图 ✅
+
+
+
+
+─────────────────────────
+Storage 目录结构
+─────────────────────────
+
+
+📦 Storage Bucket
+├── wardrobe/        {itemId}.webp
+├── items/           {itemId}.webp
+├── attachments/     {docId}_{name}
+└── profile/         avatar.webp
+
+
+⚠️ 文件格式统一使用 .webp。删除时用 photoUrl 直接定位，不依赖路径字段。
+
+
+
+
+════════════════════════
+第六步：跨工具数据共享
+════════════════════════
+
+
+用 where 过滤来只拿需要的部分，不要全量加载：
+
+
+// 只拿衣橱数据
+query(collection(db, 'items'), where('domain', '==', 'wardrobe'))
+
+
+// 物品地图：只拿会出现在物理空间的生活域
+query(collection(db, 'items'),
+  where('domain', 'in', ['home', 'explore', 'supplies']))
+
+
+
+
+════════════════════════
+第七步：异步安全规范——上下文冻结模式
+════════════════════════
+
+
+铁律：async 函数中，在第一个耗时 await 之前，必须把所有需要用到的上下文状态
+"冻结"到局部变量。后续操作只使用这些局部变量，不再读全局 state。
+
+
+// ✅ 正确写法
+async function goodSaveItem() {
+  const targetZoneId = state.activeZoneId; // 在 await 前快照
+  const targetCatId  = state.activeCatId;
+
+
+  const blob = await compressWebP(file);   // 耗时操作，此时用户可随意切换
+  await DB.createItem(id, { zoneId: targetZoneId, categoryId: targetCatId }); // 安全
+}
+
+
+
+
+════════════════════════
+第八步：乐观更新规范
+════════════════════════
+
+
+乐观更新 = 先在本地立即展示结果，后台静默同步，失败时回滚。
+
+
+async function autoSaveItem(targetZoneId) {
+  const now = new Date().toISOString();
+  const id  = 'item_' + Date.now();
+  const path = `items/${id}.webp`;
+
+
+  // Step 1：本地预览缓存
+  localPreviewCache.set(id, state.photo.url);
+
+
+  // Step 2：Firestore 写入占位文档（photoUrl 先留空）
+  await DB.createItem(id, {
+    domain: 'home', zoneId: targetZoneId,
+    photoUrl: '', photoStoragePath: path,
+    note: '', vibe: 'love',
+    createdAt: now, updatedAt: now
+  });
+
+
+  // Step 3：UI 即时反馈
+  showToast('已添加 ✓');
+
+
+  // Step 4：后台静默上传
+  const blob = state.photo.blob;
+  state.photo.blob = null;
+
+
+  try {
+    const remoteUrl = await DB.uploadPhoto(path, blob);
+
+
+    // ⚠️ 竞态兜底：上传期间用户可能已删除该条目
+    // 若文档已不存在，清理刚上传的孤儿文件，不写入 photoUrl
+    const snap = await DB.getItem(id);
+    if (!snap.exists()) {
+      await DB.deletePhoto(path).catch(() => {});
+      localPreviewCache.delete(id);
+      return;
+    }
+
+
+    await DB.patchItem(id, { photoUrl: remoteUrl });
+    localPreviewCache.delete(id);
+  } catch(e) {
+    // 上传失败：回滚 Firestore 占位（photoUrl 为空，Storage 无文件，走 deleteItemById）
+    try { await DB.deleteItemById(id); } catch(e2) {}
+    localPreviewCache.delete(id);
+    showToast('⚠ 上传失败，已自动撤销');
+  }
+}
+
+
+⚠️ 断网行为说明：Storage uploadBytes 不支持离线排队，断网时立即抛出错误，
+   catch 块自动回滚 Firestore 占位，等同于"什么都没发生"，不会产生孤儿文档。
+
+
+
+
+════════════════════════
+附录 A：防御性编程铁律——永远为字段缺失兜底
+════════════════════════
+
+
+铁律：读取任何 items 文档字段时，必须假设该字段可能不存在，永远提供兜底值。
+
+
+// ✅ 正确
+if ((item.categoryId || '') === 'some-cat') { ... }
+if (item.photoUrl) { ... }
+const note = item.note || '';
+const cats = zone.cats || [];
+item.isConsumable ?? false   // 布尔字段用 ??，不用 ||，避免 false 被误判
+
+
+
+
+════════════════════════
+附录 B：新建工具时 AI 的强制自检清单
+════════════════════════
+
+
+⚠️ 核心指令：在输出任何 HTML/JS 代码之前，必须先逐条说明以下各项是如何落实的。
+不适用的条目请说明理由。禁止静默跳过。
+
+
+[ ] 1.  Firebase 初始化代码是否完整？是否按需引入了 writeBatch、getDoc？
+[ ] 2.  数据写入时，domain 是否严格使用预设枚举值？
+[ ] 3.  时间字段是否统一用 createdAt / updatedAt，格式 new Date().toISOString()？
+[ ] 4.  读取数据是否用 where 过滤，没有全量加载？
+[ ] 5.  所有 Firebase 操作是否封装在 DB 层，控制器没有直接调用 Firebase API？
+[ ] 6.  删除按钮是否实现"连根拔起"（Firestore + Storage 同时删）？
+[ ] 7.  批量删除是否用 writeBatch 分块（每块 ≤500）+ 并行 Storage 清理？
+[ ] 8.  Storage 图片是否放对应目录，文件名用 {itemId}.webp？
+[ ] 9.  图片上传前是否使用两级 Canvas 压缩（compressWebP），拒绝原图上传？
+[ ] 10. 删除图片时是否使用 photoUrl 定位 Storage 文件？
+[ ] 11. 所有耗时 await 之前是否已冻结上下文状态？
+[ ] 12. 乐观更新流程是否包含竞态兜底（上传完成后校验文档是否仍存在）？
+[ ] 13. 新工具的 config key 和私有字段是否已在本文档对应表格中登记？
+
+
+
+
+════════════════════════
+附录 D：高级图片处理——客户端 AI 背景去除（可选）
+════════════════════════
+
+
+适用场景：需要对物品拍照并自动抠图去背景的工具。
+库：@imgly/background-removal（客户端 WASM，完全离线运行）
+失败策略：自动降级使用原图，不阻断主流程。
+
+
+let _removeBg = null;
+let bgModelStatus = 'idle'; // 'idle' | 'loading' | 'ready' | 'error'
+
+
+const aiConfig = {
+  publicPath: 'https://staticimgly.com/@imgly/background-removal-data/1.5.5/dist/',
+  fetchArgs: { cache: 'force-cache' },
+}
+
+
+async function warmupBgModel() {
+  bgModelStatus = 'loading';
+  try {
+    const mod = await import('https://esm.sh/@imgly/background-removal@1.5.5?bundle');
+    _removeBg = mod.removeBackground;
+    const dummyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+    await _removeBg(dummyPng, aiConfig);
+    bgModelStatus = 'ready';
+  } catch(e) {
+    bgModelStatus = 'error';
+    console.warn('[bg-removal] 模型加载失败，将使用原图:', e);
+  }
+}
+
+
+document.fonts.ready.then(() => { warmupBgModel(); });
+
+
+// ── 图片处理管道（压缩 → 抠图 → 再压缩）────────────────────
+async function processPhoto(file) {
+  let source = file;
+  try { source = await compressWebP(file); } catch(e) {}
+
+
+  // bgModelStatus 是唯一真相来源，无需再检查 _removeBg
+  if (bgModelStatus === 'ready') {
+    try {
+      source = await _removeBg(source, {
+        ...aiConfig,
+        output: { format: 'image/png', quality: 1 },
+      });
+    } catch(e) {
+      console.warn('[bg-removal] 处理失败，降级使用压缩图:', e);
+    }
+  }
+
+
+  return await compressWebP(source);
+}
+
+
+注意事项：
+- bgModelStatus !== 'ready' 时禁止触发拍照入口，提示用户等待
+- 模型加载失败时自动降级，不让 AI 功能阻断核心流程
+- 首次使用需下载 ~40MB 模型数据，建议在 UI 上展示加载进度
+
+

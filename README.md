@@ -65,7 +65,7 @@ lifeos-react
 ├─ public
 │  ├─ dashboard.html
 │  ├─ finance.html
-│  ├─ gemini_echo.html
+│  ├─ gemini_echo.html   (旧入口跳转存根 → /echo)
 │  ├─ home.html
 │  ├─ icon-512.png
 │  ├─ lifenav.js
@@ -262,7 +262,7 @@ lifeos-react
 ├─ public
 │  ├─ dashboard.html
 │  ├─ finance.html
-│  ├─ gemini_echo.html
+│  ├─ gemini_echo.html   (旧入口跳转存根 → /echo)
 │  ├─ home.html
 │  ├─ icon-512.png
 │  ├─ lifenav.js
@@ -462,7 +462,7 @@ lifeos-react
 ├─ public
 │  ├─ dashboard.html
 │  ├─ finance.html
-│  ├─ gemini_echo.html
+│  ├─ gemini_echo.html   (旧入口跳转存根 → /echo)
 │  ├─ home.html
 │  ├─ icon-512.png
 │  ├─ lifenav.js
@@ -662,7 +662,7 @@ lifeos-react
 ├─ public
 │  ├─ dashboard.html
 │  ├─ finance.html
-│  ├─ gemini_echo.html
+│  ├─ gemini_echo.html   (旧入口跳转存根 → /echo)
 │  ├─ home.html
 │  ├─ icon-512.png
 │  ├─ lifenav.js
@@ -862,7 +862,7 @@ lifeos-react
 ├─ public
 │  ├─ dashboard.html
 │  ├─ finance.html
-│  ├─ gemini_echo.html
+│  ├─ gemini_echo.html   (旧入口跳转存根 → /echo)
 │  ├─ home.html
 │  ├─ icon-512.png
 │  ├─ lifenav.js
@@ -962,3 +962,83 @@ lifeos-react
 └─ vite.config.js
 
 ```
+
+---
+
+## 对话存档（Gemini Echo）模块
+
+原 `public/gemini_echo.html`（单文件 HTML 应用，约 3.1k 行）已完整迁入 React：
+路由 `/echo`，主页入口直接 `navigate('/echo')`，与衣橱 / 理财同构。
+`public/gemini_echo.html` 现在只是一个跳转存根（`location.replace('/echo')`），可随时删除。
+
+### 目录结构
+
+```
+src/features/echo/
+├─ index.jsx                     // 壳：主题 / 搜索状态机 / 导出 / 拖拽导入 / 快捷键
+├─ echo.css                      // 原 <style> 全量迁移，所有规则挂在 .echo-root 下
+├─ constants.js                  // CONFIG（滚动 / 图片 / 防抖 / 搜索参数 + 集合常量）
+├─ db.js                         // EchoDB：本模块 Firestore / Storage 读写的唯一入口
+├─ hooks/
+│  └─ useEchoData.js             // 会话/分组状态、懒加载 turns、导入、排序、图片增删
+├─ components/
+│  ├─ EchoHeader.jsx             // 顶部栏：侧栏 / 搜索 / 导出 / 滚动 / 导入 / 同步徽章 / 主题
+│  ├─ SearchBar.jsx              // 搜索栏：防抖输入、当前/全部切换、上一个/下一个
+│  ├─ SessionSidebar.jsx         // 分组 + 会话条目 + 双击重命名 + 拖拽排序/入组
+│  ├─ ChatView.jsx               // @tanstack/react-virtual 虚拟滚动 + 搜索结果 + 高亮定位
+│  ├─ SessionsHome.jsx           // 会话主页：按分组多列展示会话名（条数 + hover 下划线）
+│  ├─ SystemInstructionPanel.jsx // System Prompt 面板（800ms 防抖写回）
+│  ├─ MessageBubble.jsx          // 角色行 + Thoughts 折叠 + Markdown + 附图 + Translate
+│  ├─ ImageLightbox.jsx  ExportMenu.jsx  SyncBadge.jsx  Toast.jsx
+└─ utils/
+   ├─ parser.js                  // 纯函数：Gemini JSON → Turn[]（1:1 迁移）
+   ├─ exportText.js              // Markdown / TXT / 全部用户消息（纯字符串）
+   ├─ exportHtml.js              // 离线归档 HTML（预渲染 Markdown + 极小查看器脚本）
+   ├─ markdown.js                // marked 封装 + 搜索高亮（HTML 字符串级 / 纯文本片段级）
+   ├─ format.js                  // ID / 文件名 / 时间 / 下载 / 会话信息行
+   └─ image.js                   // 两级 WebP 压缩
+```
+
+### 数据契约（迁移期间冻结，与旧版完全一致）
+
+- **Firestore `notes` 集合**（用 `domain` / `type` 与其它模块隔离）：
+  - `domain = 'explore'`
+  - `type = 'gemini_echo_session'`：会话元数据（名称、System Prompt、模型名、排序、分组、turns 存放路径、首尾消息时间、turnCount）
+  - `type = 'gemini_echo_group'`：分组（名称、排序、折叠状态）
+- **Storage**：
+  - `sessions/{sessionId}.json` —— 对话正文（已剥离 base64 预览）
+  - `attachments/{sessionId}_{imgId}.webp` —— 图片
+- 会话正文**懒加载**：列表只拉元数据，切到会话时再用 `getBytes` 取 turns JSON。
+- 衣橱的“搭配笔记”订阅会在客户端过滤掉 `domain = 'explore'` 且 `type` 以
+  `gemini_echo` 开头的文档，避免对话存档的会话/分组出现在衣橱笔记里
+  （这是旧版就存在的数据污染），同时不误伤没有 `module` 字段的历史笔记。
+
+### 与旧 HTML 版的实现差异
+
+| 项目 | 旧版 | 现版 |
+|---|---|---|
+| 进入页面 / 打开会话 | 自动打开第一个会话并加载正文 | 先展示“会话主页”（按分组多列列出会话名，PC 3 列 / 窄屏 1 列；分组色点 + 弱化的纯文本条数 + 数字前缀着色 + hover 下划线；可拖动排序、拖到组名换组），点击才加载；头部为汉堡（侧栏）+ 房子（主页） |
+| 分组排序 | 无（分组只能按创建顺序） | 侧栏中**折叠后的分组头可直接拖动排序**（写回 `sortOrder`）；展开状态仍用于点击折叠与接收会话拖入 |
+| 虚拟滚动 | 自研 VirtualScroller（232 行，含高度测量/偏移缓存/抖动修复） | `@tanstack/react-virtual`（finance Details 已在用） |
+| Markdown | `marked` 走 jsDelivr CDN（未锁版本） | `marked@^18` npm 依赖 |
+| Firebase | 页面内 `initializeApp` + CDN SDK 12.9.0 | 复用 `src/lib/firebase.js` 单实例（npm 12.10.x） |
+| 会话内搜索 | 关闭虚拟滚动、全量渲染后用 TreeWalker 遍历 DOM | 保持虚拟滚动：按 `turns` 数据定位命中的消息，直接滚到该条并高亮（`activeTurnIndex`） |
+| 全局搜索 | 只搜已加载 turns 的会话，静默跳过其余 | 同左，但会提示“还有 N 个会话未打开，未参与搜索” |
+| 搜索高亮 | 直接改写真实 DOM（TreeWalker 包 span/mark） | 在脱离 React 的 HTML 字符串里包 `<mark>`，再只切 `current` 类 |
+| 主题 | `body.dark-mode`（全局影响） | `.echo-root.echo-dark`（作用域隔离） |
+| 样式 | 全局 `.header/.btn/.file-item` 等 | 全部加 `.echo-root` 前缀，变量 `--echo-*`，动画 `echo*` |
+| HTML 导出 | `document.documentElement.outerHTML` 整页快照 + 注入数据 | 只归档**当前打开的会话**，模板预渲染 Markdown，离线可双击打开（图片为云端 URL 时仍需联网）；文件名 `会话名-日期.html` |
+| 用户消息导出 | 只处理已加载 turns 的会话 | 只导出**当前打开会话**的用户消息，不再跨会话汇总，也不再输出“未加载会话”提示 |
+| 导出入口 | 头部图标按钮（位于滚动按钮之间） | 与“导入”同款的胶囊按钮，位于“导入”右侧；未打开会话时提示先打开 |
+| 图片插入 | 有 DB 走 Storage，无 DB 退回 base64 | 统一走 Storage（上传失败自动回滚 + Toast）；不再保留 base64 兜底 |
+| 回主页 | 头部内嵌 `<a href="/">` 图标 | 页面级 `NavButton`（top 64px），与衣橱 / 理财一致 |
+| PWA | 依赖运行时缓存，入口是独立 HTML | SPA 路由，`/echo` 已加入 `sw.js` 预缓存（`lifeos-v3`） |
+
+### 有意保留的旧行为
+
+- 单击会话有 250ms 延迟（用于区分双击重命名）；
+- 分组折叠状态、排序、分组归属都会写回 Firestore；
+- System Prompt 输入 800ms 防抖后保存，成功时 textarea 闪一次绿框；
+- 图片插入为“本地预览 → WebP 压缩上传 → 重传 turns JSON”，失败自动回滚；
+- Esc 关灯箱/关搜索、`Ctrl/Cmd+F` 开搜索、`Home/End` 回到顶部/底部；
+- 删除当前会话后回到会话主页（不会自动打开下一个）。
