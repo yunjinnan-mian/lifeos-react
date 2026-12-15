@@ -1310,13 +1310,99 @@
 }
 .finance-root .month-title i{ color: var(--primary); }
 
-/* 排行榜铺满月度卡片：宽屏两/三列，窄屏单列 */
-.finance-root #category-ranking-list.rank-grid{
+/* ── 月度底部：排行榜 + 就地明细（点击不跳页）─────────── */
+.finance-root .month-bottom{
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-    gap: 0 28px;
-    overflow: visible;
-    padding-right: 0;
+    grid-template-columns: minmax(300px, 380px) 1fr;
+    gap: 24px;
+    align-items: start;
+}
+.finance-root .month-bottom > .card{ margin-bottom: 0; }
+
+/* 排行榜条目：选中态 / 悬浮态（数据由 utils/stats 统一算好传入） */
+.finance-root #category-ranking-list{ gap: 6px; }
+.finance-root .rank-item{
+    align-items: flex-start;
+    margin-bottom: 0;
+    padding: 6px 8px;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: background 0.15s, box-shadow 0.15s;
+}
+.finance-root .rank-item:hover{ background: rgba(245,214,138,0.22); }
+.finance-root .rank-item.active{
+    background: rgba(91,149,72,0.10);
+    box-shadow: inset 2px 0 0 var(--primary);
+}
+.finance-root .rank-body{ flex: 1; min-width: 0; }
+.finance-root .rank-row{ display: flex; justify-content: space-between; gap: 8px; margin-bottom: 5px; }
+.finance-root .rank-name{ font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.finance-root .rank-amount{ font-weight: 700; font-size: 13px; white-space: nowrap; }
+.finance-root .rank-track{ height: 4px; background: #EDF2F7; border-radius: 2px; overflow: hidden; }
+.finance-root .rank-fill{ height: 100%; border-radius: 2px; }
+.finance-root .rank-meta{ font-size: 11px; color: #A0AEC0; margin-top: 3px; }
+.finance-root .rank-empty{ color: #A0AEC0; text-align: center; padding: 30px 0; font-size: 12px; }
+
+/* 分类当月流水（就地展开，高度与左侧排行榜一致） */
+.finance-root .drill-card{
+    display: flex;
+    flex-direction: column;
+    /* 高度由 Dashboard 实测左侧排行榜后写入；未测到前保持自适应 */
+    height: var(--drill-h, auto);
+}
+.finance-root .drill-card > .card-header{ flex-shrink: 0; }
+.finance-root .drill-dot{ width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.finance-root .drill-list{
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding-right: 2px;
+    /* 用户不希望出现滚动条：仍可滚动，但不画出来；看全部还有底部按钮 */
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+}
+.finance-root .drill-list::-webkit-scrollbar{ display: none; }
+.finance-root .drill-row{
+    display: grid;
+    grid-template-columns: 52px 1fr auto;
+    gap: 10px;
+    align-items: center;
+    padding: 6px 8px;
+    border-radius: 6px;
+    font-size: 12px;
+}
+.finance-root .drill-row:nth-child(odd){ background: rgba(245,214,138,0.12); }
+.finance-root .drill-date{ font-family: var(--font-pixel); font-size: 10px; color: var(--text-sub); }
+.finance-root .drill-desc{ overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-main); }
+.finance-root .drill-amt{ font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 700; color: var(--c-survive); }
+.finance-root .drill-amt.refund{ color: var(--c-income); }
+.finance-root .drill-foot{
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+    margin-top: 12px;
+    font-size: 11px;
+    color: var(--text-sub);
+}
+.finance-root .drill-empty{
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    text-align: center;
+    color: #A0AEC0;
+    font-size: 12px;
+}
+
+@media (max-width: 900px){
+    .finance-root .month-bottom{ grid-template-columns: 1fr; }
 }
 
 @media (max-width: 900px){

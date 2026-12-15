@@ -77,6 +77,71 @@ export function getMonthStats(txs, month) {
 }
 
 /**
+ * 当月消费分类排行（Top N）。
+ * 口径与 KPI 一致：只算 expense，排除平账 / 调账 / 转账。
+ * 分类名与配色在这里一次解析好，排行榜和"就地展开"的明细面板共用，
+ * 避免两处各查一遍、颜色也可能不一致。
+ */
+export function getMonthCategoryRanking(txs, month, cats, limit = 8) {
+    const prefix = String(month);
+    const totals = new Map();   // catId -> { amount, count }
+
+    (txs || []).forEach(t => {
+        if (!isStatTx(t) || t.type !== 'expense') return;
+        if (!normalizeDate(t.date).startsWith(prefix)) return;
+        const catId = t.cat2 || '其他';
+        const item = totals.get(catId) || { amount: 0, count: 0 };
+        item.amount += Number(t.amount) || 0;
+        item.count += 1;
+        totals.set(catId, item);
+    });
+
+    const catMap = new Map((cats || []).map(c => [c.id, c]));
+    const colorMap = getColorMap(cats || []);
+
+    return [...totals.entries()]
+        .sort((a, b) => b[1].amount - a[1].amount)
+        .slice(0, limit)
+        .map(([catId, v]) => {
+            const cat = catMap.get(catId);
+            return {
+                catId,
+                name: cat?.name || catId,
+                group: cat?.group || '其他',
+                color: colorMap[cat?.group] || '#CBD5E0',
+                amount: v.amount,
+                count: v.count,
+            };
+        });
+}
+
+/** 某个分类在某月的流水（按金额递减，供 Dashboard 就地展开查看） */
+export function getMonthCategoryTxs(txs, month, catId, limit = 100) {
+    if (!catId) return { items: [], total: 0, count: 0 };
+
+    const prefix = String(month);
+    const items = [];
+    let total = 0;
+
+    (txs || []).forEach(t => {
+        if (!isStatTx(t) || t.type !== 'expense') return;
+        if ((t.cat2 || '其他') !== catId) return;
+        if (!normalizeDate(t.date).startsWith(prefix)) return;
+        total += Number(t.amount) || 0;
+        items.push(t);
+    });
+
+    // 金额递减优先；金额相同再按日期新到旧，保证顺序稳定
+    items.sort((a, b) => {
+        const diff = (Number(b.amount) || 0) - (Number(a.amount) || 0);
+        if (diff !== 0) return diff;
+        return normalizeDate(b.date).localeCompare(normalizeDate(a.date));
+    });
+
+    return { items: items.slice(0, limit), total, count: items.length };
+}
+
+/**
  * 年度 12 个月走势：收入 / 支出 / 结余 + 支出按一级分类拆解。
  * groups 的顺序与分类配置里一级分类的先后一致（未知分组排最后），
  * 颜色取 getColorMap（该一级下第一个二级分类的颜色），与排行榜同源。

@@ -1,59 +1,45 @@
 // ============================================================
-// Finance Pro — RankingList 消费排行榜
+// Finance Pro — RankingList 消费排行榜（当月 Top）
+// ------------------------------------------------------------
+// 纯展示组件：数据由 Dashboard 用 utils/stats.getMonthCategoryRanking
+// 统一算好传入（口径与 KPI / 趋势图一致，已排除平账与调账）。
+// 点击只在本页选中分类，由旁边的明细面板展示，不再强制跳转。
 // ============================================================
 
 import { memo } from 'react';
-import { getCatName, getColorMap } from '../utils/catMap';
 
-function RankingList({ data, activeMonth, onJumpToCategory, layout = 'list' }) {
-    // 统计当月各 cat2 支出
-    const catMap = {};
-    let totalExp = 0;
-    data.txs.forEach(t => {
-        if (t.date?.startsWith(activeMonth) && t.type === 'expense') {
-            catMap[t.cat2] = (catMap[t.cat2] || 0) + t.amount;
-            totalExp += t.amount;
-        }
-    });
-
-    const sorted = Object.entries(catMap).sort((a, b) => b[1] - a[1]).slice(0, 8);
-    const colorMap = getColorMap(data.cats);
-
-    if (sorted.length === 0) {
-        return (
-            <div style={{ color:'#aaa', textAlign:'center', padding:30 }}>暂无消费数据</div>
-        );
+function RankingList({ items, totalExp, activeCatId, onSelect }) {
+    if (!items || items.length === 0) {
+        return <div className="rank-empty">本月暂无消费数据</div>;
     }
 
     return (
-        <div id="category-ranking-list" className={layout === 'grid' ? 'rank-grid' : ''}>
-            {sorted.map(([catId, val], idx) => {
-                const displayName = getCatName(data.cats, catId);
-                const pct = totalExp > 0 ? (val / totalExp * 100).toFixed(1) : 0;
-                const cat1 = data.txs.find(t => t.cat2 === catId)?.cat1;
-                const color = colorMap[cat1] || '#CBD5E0';
-
+        <div id="category-ranking-list">
+            {items.map((item, idx) => {
+                const pct = totalExp > 0 ? (item.amount / totalExp) * 100 : 0;
+                const isActive = item.catId === activeCatId;
                 return (
                     <div
-                        key={catId}
-                        className="rank-item"
-                        style={{ display:'flex', alignItems:'flex-start', marginBottom:15, cursor:'pointer' }}
-                        onClick={() => onJumpToCategory?.(catId)}
+                        key={item.catId}
+                        className={`rank-item${isActive ? ' active' : ''}`}
+                        onClick={() => onSelect?.(item.catId)}
+                        title={isActive ? '当前查看中' : `查看「${item.name}」本月明细`}
                     >
                         <div className="rank-idx">{idx + 1}</div>
-                        <div style={{ flex:1, minWidth:0 }}>
-                            <div style={{ display:'flex', justifyContent:'space-between', marginBottom:5 }}>
-                                <span style={{ fontWeight:600, fontSize:13, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>
-                                    {displayName}
-                                </span>
-                                <span style={{ fontWeight:700, color, fontSize:13, marginLeft:8, whiteSpace:'nowrap' }}>
-                                    ¥{val.toFixed(0)}
+                        <div className="rank-body">
+                            <div className="rank-row">
+                                <span className="rank-name">{item.name}</span>
+                                <span className="rank-amount" style={{ color: item.color }}>
+                                    ¥{item.amount.toFixed(0)}
                                 </span>
                             </div>
-                            <div style={{ height:4, background:'#EDF2F7', borderRadius:2, overflow:'hidden' }}>
-                                <div style={{ width:`${pct}%`, height:'100%', background:color, borderRadius:2 }} />
+                            <div className="rank-track">
+                                <div
+                                    className="rank-fill"
+                                    style={{ width: `${pct}%`, background: item.color }}
+                                />
                             </div>
-                            <div style={{ fontSize:11, color:'#A0AEC0', marginTop:3 }}>{pct}%</div>
+                            <div className="rank-meta">{pct.toFixed(1)}% · {item.count} 笔</div>
                         </div>
                     </div>
                 );
@@ -63,3 +49,4 @@ function RankingList({ data, activeMonth, onJumpToCategory, layout = 'list' }) {
 }
 
 export default memo(RankingList);
+

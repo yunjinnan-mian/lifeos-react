@@ -85,9 +85,20 @@ function FinanceApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
-    // ── 仪表盘排行榜 → 跳转明细 ─────────────────────────
-    const handleJumpToCategory = useCallback((catId) => {
+    // ── 仪表盘 → 明细：带筛选的一次性请求 ─────────────────
+    // 排行榜默认在总览页就地展开；只有点「在账单明细中查看全部」才跳转，
+    // 这里把「分类 + 月份」作为初始筛选传过去（此前 catId 被丢弃，功能坏了）。
+    const [detailsFilter, setDetailsFilter] = useState(null);
+
+    const handleJumpToCategory = useCallback((catId, month) => {
+        setDetailsFilter(catId ? { cat2: catId, month } : null);
         setActivePage('details');
+    }, []);
+
+    // 从侧栏进入明细页时清掉上一次的筛选请求，避免"旧筛选"莫名其妙生效
+    const handleNav = useCallback((page) => {
+        if (page !== 'details') setDetailsFilter(null);
+        setActivePage(page);
     }, []);
     // ── Journal 需要打开订阅弹窗 ─────────────────────────
     const handleOpenSub = useCallback(() => setSubModalOpen(true), []);
@@ -113,7 +124,7 @@ function FinanceApp() {
                 {/* ── 侧边栏 ──────────────────────────── */}
                 <Sidebar
                     activePage={activePage}
-                    onNav={setActivePage}
+                    onNav={handleNav}
                     onOpenExportModal={openExportModal}
                     onClearData={clearData}
                     isCollapsed={isSidebarCollapsed}
@@ -130,7 +141,7 @@ function FinanceApp() {
                     {activePage === 'journal' && (
                         <Journal onOpenSub={handleOpenSub} />
                     )}
-                    {activePage === 'details' && <Details />}
+                    {activePage === 'details' && <Details initialFilter={detailsFilter} />}
                     {activePage === 'settings' && <Settings />}
                     {activePage === 'fifo' && <FifoCenter />}
                 </div>

@@ -403,7 +403,7 @@ const FilterableTh = memo(function FilterableTh({ className, label, sortable, so
     );
 });
 
-const Details = memo(function Details() {
+const Details = memo(function Details({ initialFilter }) {
     const { data, setData, updateData, delTx, updateHistory, saveData, showToast } = useFinance();
 
     // ── 筛选状态 ─────────────────────────────────────────
@@ -413,16 +413,19 @@ const Details = memo(function Details() {
     const displayLimit = 30; // 默认显示最近30笔
 
     // 各列筛选状态（dateMonth/type/cat1/cat2 均为多选数组）
-    const [colFilters, setColFilters] = useState({
-        dateMonth: [],
+    // 从总览页「在账单明细中查看全部」跳转时会带上 { cat2, month }：
+    // Details 每次进入都重新挂载，所以在初始化时读取一次即可，不需要
+    // 在 effect 里再同步一次状态。
+    const [colFilters, setColFilters] = useState(() => ({
+        dateMonth: initialFilter?.month ? [initialFilter.month] : [],
         dateDay: '',
         type: [],
         cat1: [],
-        cat2: [],
+        cat2: initialFilter?.cat2 ? [initialFilter.cat2] : [],
         desc: '',
         amountMin: '',
         amountMax: '',
-    });
+    }));
 
     // 行内编辑状态
     const [editingTxId, setEditingTxId] = useState(null);
