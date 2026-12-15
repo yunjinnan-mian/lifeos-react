@@ -557,7 +557,22 @@
 .finance-root #import-zone.compact .hint-text{ display: none !important; }
 
 /* ââ Heatmap âââââââââââââââââââââââââââââââââââââââââââââââ */
-.finance-root .heatmap-container{ display: flex; flex-direction: column; gap: 3px; font-family: monospace; overflow-x: auto; padding-bottom: 15px; position: relative; }
+.finance-root .heatmap-container{
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    font-family: monospace;
+    /* 窄屏仍需要横向滚动；但 overflow-x:auto 会把 overflow-y 计算成 auto，
+       hover 放大（transform: scale）的格子越界时会临时冒出纵向滚动条，
+       滚动条本身又改变高度 → 卡片高度跳动。这里显式关掉纵向滚动。 */
+    overflow-x: auto;
+    overflow-y: hidden;
+    /* 右侧留 4px 余量：最后一列格子 hover 放大约向外扩 1.4px，没有余量会把
+       scrollWidth 撑大，横向滚动条凭空出现 → 卡片高度跳变（Windows 经典滚动条）。
+       下方 15px 保持原有图例间距。 */
+    padding: 0 4px 15px 0;
+    position: relative;
+}
 .finance-root .heatmap-months{ position: relative; height: 24px; margin-bottom: 5px; font-size: 11px; color: #718096; min-width: max-content; }
 .finance-root .heatmap-month{ position: absolute; bottom: 0; transform: translateX(-50%); white-space: nowrap; font-weight: 600; }
 .finance-root .heatmap-divider{ position: absolute; top: 25px; bottom: 0; border-left: 1px dashed #E2E8F0; pointer-events: none; z-index: 0; }
@@ -572,7 +587,23 @@
 .finance-root .heatmap-cell.expense{ background: #FED7D7; border-color: #FED7D7; }
 .finance-root .heatmap-cell.expense-high{ background: #F56565; border-color: #F56565; }
 .finance-root .heatmap-cell.mixed{ background: #FEEBC8; border-color: #FEEBC8; }
-.finance-root .heatmap-tooltip{ position: absolute; background: #2C1A0E; color: #F5D68A; padding: 10px 12px; border-radius: 6px; border: 1px solid #5B9548; font-size: 12px; pointer-events: none; z-index: 1000; box-shadow: 0 4px 12px rgba(0,0,0,0.3); }
+/* tooltip 通过 portal 直接挂在 body 下，不再被 .finance-root 包裹，因此补一个
+   独立的 portal 变体（与 .filter-dropdown.fd-portal 同一约定）。
+   定位统一为 fixed：坐标由 getBoundingClientRect 得出，是视口坐标。 */
+.finance-root .heatmap-tooltip,
+.heatmap-tooltip.ht-portal{
+    position: fixed;
+    background: #2C1A0E;
+    color: #F5D68A;
+    padding: 10px 12px;
+    border-radius: 6px;
+    border: 1px solid #5B9548;
+    font-family: var(--font-stack);
+    font-size: 12px;
+    pointer-events: none;
+    z-index: 1000;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+}
 .finance-root .heatmap-legend{ display: flex; gap: 15px; align-items: center; margin-top: 15px; font-size: 12px; color: var(--text-sub); }
 .finance-root .heatmap-legend-item{ display: flex; align-items: center; gap: 5px; }
 .finance-root .heatmap-legend-box{ width: 14px; height: 14px; border-radius: 3px; }

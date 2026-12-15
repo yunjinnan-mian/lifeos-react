@@ -106,6 +106,11 @@ export function useFinanceData(showToast) {
             const configSnap = await getDoc(doc(db, 'config', 'finance_config'));
             let loadedData = { ...INITIAL_DATA, cats: DEFAULT_CATS.map(c => ({ ...c })) };
 
+            // memoBlocks 字段"存在"即视为已由新逻辑接管（哪怕是空数组）：
+            // 只有字段完全缺失时才跑旧版备忘录迁移，否则用户把备忘录全部
+            // 清空并保存 [] 之后，刷新又会被 config/notes 里的旧内容灌回来。
+            const hasMemoField = configSnap.exists() && Array.isArray(configSnap.data().memoBlocks);
+
             if (configSnap.exists()) {
                 const cfg = configSnap.data();
                 if (cfg.acc && cfg.acc.length) loadedData.acc = cfg.acc;
@@ -123,8 +128,8 @@ export function useFinanceData(showToast) {
             txSnap.forEach(d => loadedData.txs.push(d.data()));
             loadedData.txs.sort((a, b) => new Date(b.date) - new Date(a.date));
 
-            // 3. 强行迁移：旧版独立备忘录 → 今日 memoBlocks
-            if (!loadedData.memoBlocks || loadedData.memoBlocks.length === 0) {
+            // 3. 旧版独立备忘录 → memoBlocks（只迁移一次：字段存在就不再迁移）
+            if (!hasMemoField) {
                 try {
                     const oldNotesSnap = await getDoc(doc(db, 'config', 'notes'));
                     if (oldNotesSnap.exists()) {
@@ -154,6 +159,9 @@ export function useFinanceData(showToast) {
     }, [showToast]);
 
     // ── Firebase: 保存配置 ────────────────────────────────
+    // 注意：这里不再写 memoBlocks。备忘录由 Notes 用字段级 merge 单独保存，
+    // 整包写入会把渲染期的备忘录快照覆盖回云端——尤其在云端加载失败、
+    // 本地退回空 memoBlocks 后随手改个分类，就会把云端的备忘录清空。
     const saveConfigToFirebase = useCallback(async (currentData) => {
         await setDoc(doc(db, 'config', 'finance_config'), {
             acc: currentData.acc,
@@ -162,7 +170,6 @@ export function useFinanceData(showToast) {
             subs: currentData.subs,
             history: currentData.history,
             cats: currentData.cats,
-            memoBlocks: currentData.memoBlocks || [],
             updatedAt: new Date().toISOString(),
         });
     }, []);
@@ -173,6 +180,20 @@ export function useFinanceData(showToast) {
             showToast('云端同步失败: ' + e.message, 'error');
         });
     }, [saveConfigToFirebase, showToast]);
+
+    // ── 只更新备忘录字段（字段级 merge）──────────────────────
+    // 备忘录是高频自动保存，若走 saveData 会把本地的 acc / rules / cats /
+    // subs 整包快照一起写回云端：多端或多标签页同时编辑时，会互相覆盖与
+    // 备忘录无关的数据。这里只 merge memoBlocks，其它字段一律不动。
+    const saveMemoBlocks = useCallback((memoBlocks) => {
+        setDoc(doc(db, 'config', 'finance_config'), {
+            memoBlocks,
+            updatedAt: new Date().toISOString(),
+        }, { merge: true }).catch(e => {
+            console.error('备忘录保存失败', e);
+            showToast('备忘录同步失败: ' + e.message, 'error');
+        });
+    }, [showToast]);
 
     // ── Firebase: 写入单条交易 ────────────────────────────
     const writeTxToFirebase = useCallback(async (tx, cats) => {
@@ -347,6 +368,7 @@ export function useFinanceData(showToast) {
         loading,
         loadFromFirebase,
         saveData,
+        saveMemoBlocks,
         addTx,
         addTxBatch,
         delTx,
@@ -360,6 +382,7 @@ export function useFinanceData(showToast) {
         updateData,
         loadFromFirebase,
         saveData,
+        saveMemoBlocks,
         addTx,
         addTxBatch,
         delTx,

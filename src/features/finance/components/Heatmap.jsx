@@ -6,6 +6,12 @@
 import { useRef, useEffect, useState, useCallback, memo } from 'react';
 import { createPortal } from 'react-dom';
 
+// tooltip 定位参数：集中管理，避免 20 / 170 / 175 这类魔数散落在回调里
+const TIP_GAP_X = 20;    // 相对格子的水平偏移
+const TIP_GAP_Y = 10;    // 相对格子的垂直抬升
+const TIP_WIDTH = 175;   // 估算宽度（含 5px 间距），超出视口右缘时向左翻转
+const TIP_EDGE  = 8;     // 距离视口边缘的最小留白
+
 function Heatmap({ data, activeYear }) {
     const containerRef = useRef(null);
     const [tooltip, setTooltip] = useState({ visible: false, html: '', x: 0, y: 0 });
@@ -115,13 +121,15 @@ function Heatmap({ data, activeYear }) {
 
         // ── 绑定 tooltip 事件 ─────────────────────────────
         container.querySelectorAll('.heatmap-cell[data-date]').forEach(cell => {
-            cell.addEventListener('mouseenter', (e) => {
+            cell.addEventListener('mouseenter', () => {
                 const date    = cell.dataset.date;
                 const income  = parseFloat(cell.dataset.income);
                 const expense = parseFloat(cell.dataset.expense);
                 const count   = parseInt(cell.dataset.count);
                 let details   = [];
-                try { if (cell.dataset.details) details = JSON.parse(decodeURIComponent(cell.dataset.details)); } catch {}
+                // 详情串由本组件自己序列化，理论上不会坏；坏掉时只丢失明细，
+                // 金额汇总仍然展示，不要让 tooltip 整个抛错消失。
+                try { if (cell.dataset.details) details = JSON.parse(decodeURIComponent(cell.dataset.details)); } catch { /* 忽略损坏的明细 */ }
 
                 let content = `<div style="font-weight:800;margin-bottom:6px;border-bottom:1px solid rgba(255,255,255,0.2);padding-bottom:4px;">${date}</div>`;
                 if (count === 0) {
@@ -140,10 +148,14 @@ function Heatmap({ data, activeYear }) {
                     if (count > 3) content += `<div style="text-align:center;color:#718096;font-size:10px;margin-top:6px;border-top:1px dashed rgba(255,255,255,0.1);padding-top:2px;">... 还有 ${count-3} 笔 ...</div>`;
                 }
 
+                // tooltip 用 position: fixed 渲染，坐标必须是视口坐标：
+                // 叠加 window.scrollX / scrollY 会在文档滚动后整体偏移。
                 const rect = cell.getBoundingClientRect();
-                let left = rect.left + window.scrollX + 20;
-                let top  = rect.top  + window.scrollY - 10;
-                if (left + 170 > window.innerWidth) left = rect.left + window.scrollX - 175;
+                let left = rect.left + TIP_GAP_X;
+                let top  = rect.top  - TIP_GAP_Y;
+                if (left + TIP_WIDTH > window.innerWidth) left = rect.left - TIP_WIDTH;
+                if (left < TIP_EDGE) left = TIP_EDGE;
+                if (top < TIP_EDGE)  top  = TIP_EDGE;
 
                 setTooltip({ visible: true, html: content, x: left, y: top });
             });
@@ -157,13 +169,15 @@ function Heatmap({ data, activeYear }) {
         <>
             <div ref={containerRef} className="heatmap-container" />
             {tooltip.visible && createPortal(
-                <div className="finance-root">
-                    <div
-                        className="heatmap-tooltip"
-                        style={{ left: tooltip.x, top: tooltip.y, display: 'block', position: 'fixed' }}
-                        dangerouslySetInnerHTML={{ __html: tooltip.html }}
-                    />
-                </div>,
+                // 只 portal tooltip 本身，绝不能再套 .finance-root 容器：
+                // 那个容器带 height:100vh、display:flex 且处于文档流中，挂到 body 后
+                // 直接把页面撑高 → 右侧凭空出现窗口滚动条；hover 时随 tooltip 反复
+                // 挂载/卸载 → 滚动条闪现 → 布局抖动 → 鼠标不断进出格子 → 整页闪烁。
+                <div
+                    className="heatmap-tooltip ht-portal"
+                    style={{ left: tooltip.x, top: tooltip.y }}
+                    dangerouslySetInnerHTML={{ __html: tooltip.html }}
+                />,
                 document.body
             )}
         </>
