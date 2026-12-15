@@ -62,9 +62,54 @@ function fitCellSize(container, weekCount) {
     };
 }
 
+/**
+ * 只改样式、不重建 DOM 地应用尺寸。
+ * 侧栏展开/折叠是 250ms 的连续动画：如果等动画结束再重建整块 DOM，
+ * 中间几帧会按旧尺寸溢出 → 闪出滚动条 → 最后"突然变小"。
+ * 这里把格子尺寸与月份标签位置都做成可重算的样式，逐帧跟随容器宽度，
+ * 视觉效果和折线图的 resize 一致。
+ */
+function applyHeatmapSizing(container, weekCount) {
+    if (!container || !weekCount) return;
+
+    const { cell, gap, colWidth, leftOffset } = fitCellSize(container, weekCount);
+
+    container.style.setProperty('--hm-cell', `${cell}px`);
+    container.style.setProperty('--hm-gap', `${gap}px`);
+
+    // 月宽不足 30px 时只标 1/4/7/10 月，避免标签互相重叠
+    const showAllMonths = colWidth * 4.35 >= 30;
+
+    container.querySelectorAll('.heatmap-month[data-center]').forEach(el => {
+        const center = parseFloat(el.dataset.center) || 0;
+        el.style.left = `${center * colWidth + leftOffset}px`;
+        const month = Number(el.dataset.month);
+        el.style.display = (showAllMonths || month % 3 === 0) ? '' : 'none';
+    });
+
+    container.querySelectorAll('.heatmap-divider[data-week]').forEach(el => {
+        const start = Number(el.dataset.week) || 0;
+        el.style.left = `${start * colWidth + leftOffset - colWidth / 2}px`;
+    });
+
+    // 装得下就锁死横向溢出：侧栏动画中即使某一帧差半像素，也只会被裁掉
+    // 不到 1px，不会闪出滚动条；真正装不下（极窄窗口）才恢复可滚动。
+    const cs = getComputedStyle(container);
+    const innerWidth = container.clientWidth
+        - (parseFloat(cs.paddingLeft) || 0)
+        - (parseFloat(cs.paddingRight) || 0);
+    const contentWidth = leftOffset + weekCount * cell + (weekCount - 1) * gap;
+    container.style.overflowX = contentWidth <= innerWidth + 0.5 ? 'hidden' : 'auto';
+}
+
 function Heatmap({ data, activeYear }) {
     const containerRef = useRef(null);
     const [tooltip, setTooltip] = useState({ visible: false, html: '', x: 0, y: 0 });
+
+    // 最近一次构建的周数 + tooltip 可见性：供 resize 时"只改样式"使用
+    const weekCountRef = useRef(0);
+    const tooltipVisibleRef = useRef(false);
+    useEffect(() => { tooltipVisibleRef.current = tooltip.visible; }, [tooltip.visible]);
 
     const buildHeatmap = useCallback(() => {
         const container = containerRef.current;
@@ -121,13 +166,7 @@ function Heatmap({ data, activeYear }) {
             }
         }
 
-        // ── 格子尺寸 + 月份标签定位 ─────────────────────────
-        // 先量容器宽度再算格子边长：优先铺满，宽度不够时先缩间隙再缩格子，
-        // 保证半屏也不出现横向滚动条；只有极窄宽度才回落并允许滚动。
-        const { cell, gap, colWidth, leftOffset } = fitCellSize(container, weeks.length);
-        container.style.setProperty('--hm-cell', `${cell}px`);
-        container.style.setProperty('--hm-gap', `${gap}px`);
-
+        // ── 月份区间 ──────────────────────────────────────
         const monthRanges = {};
         weeks.forEach((week, index) => {
             const validDay = week.find(d => d?.date);
@@ -139,21 +178,16 @@ function Heatmap({ data, activeYear }) {
         });
 
         // ── 构建 DOM ──────────────────────────────────────
-        // 格子被压小时，月份标签会互相重叠：月宽不足 30px 时改为只标 1/4/7/10 月，
-        // 分隔线仍然每月都画，月份节奏不会丢。
-        const showAllMonths = colWidth * 4.35 >= 30;
-
+        // 尺寸与月份标签位置不写死在 HTML 里：统一交给 applyHeatmapSizing。
+        // 这样窗口/侧栏宽度变化时只改样式、不重建 DOM（逐帧跟随容器宽度），
+        // 不会出现"先溢出一帧、闪滚动条、再突然缩小"。
         let html = '<div class="heatmap-months">';
         const monthNames = ['1月','2月','3月','4月','5月','6月','7月','8月','9月','10月','11月','12月'];
         Object.keys(monthRanges).forEach(key => {
             const m = parseInt(key), range = monthRanges[m];
-            const centerPos = ((range.start + range.end) / 2 * colWidth) + leftOffset;
-            if (showAllMonths || m % 3 === 0) {
-                html += `<div class="heatmap-month" style="left:${centerPos}px">${monthNames[m]}</div>`;
-            }
+            html += `<div class="heatmap-month" data-month="${m}" data-center="${(range.start + range.end) / 2}">${monthNames[m]}</div>`;
             if (m > 0) {
-                const linePos = (range.start * colWidth) + leftOffset - (colWidth / 2);
-                html += `<div class="heatmap-divider" style="left:${linePos}px"></div>`;
+                html += `<div class="heatmap-divider" data-week="${range.start}"></div>`;
             }
         });
         html += '</div>';
@@ -181,6 +215,10 @@ function Heatmap({ data, activeYear }) {
         // DOM 即将整体替换，旧格子的 mouseleave 不会再触发 → 主动收起 tooltip
         setTooltip(prev => (prev.visible ? { ...prev, visible: false } : prev));
         container.innerHTML = html;
+
+        // 首次套用尺寸（同步执行，不会出现未定位的一帧）
+        weekCountRef.current = weeks.length;
+        applyHeatmapSizing(container, weeks.length);
 
         // ── 绑定 tooltip 事件 ─────────────────────────────
         container.querySelectorAll('.heatmap-cell[data-date]').forEach(cell => {
@@ -228,31 +266,31 @@ function Heatmap({ data, activeYear }) {
 
     useEffect(() => { buildHeatmap(); }, [buildHeatmap]);
 
-    // 容器宽度变化（侧栏折叠 / 窗口缩放 / 布局切换）时重算格子尺寸。
-    // 防抖 150ms：侧栏折叠有 0.25s 过渡动画，逐帧重建 innerHTML 会白白抖动。
+    // 容器宽度变化（侧栏展开/折叠、窗口缩放）时逐帧重算尺寸。
+    // 关键：这里只改样式、不重建 DOM——侧栏有 250ms 的宽度过渡，
+    // 逐帧重建 innerHTML 会卡顿；而等动画结束再重算，中间会先溢出、
+    // 闪出滚动条再"突然缩小"。只改样式可以和折线图一样丝滑跟随。
     useEffect(() => {
         const el = containerRef.current;
         if (!el) return undefined;
 
-        let timer = 0;
         let lastWidth = el.clientWidth;
 
         const observer = new ResizeObserver(() => {
-            clearTimeout(timer);
-            timer = setTimeout(() => {
-                const width = el.clientWidth;
-                if (Math.abs(width - lastWidth) < 2) return;  // 只关心宽度变化
-                lastWidth = width;
-                buildHeatmap();
-            }, 150);
+            const width = el.clientWidth;
+            if (Math.abs(width - lastWidth) < 0.5) return;  // 只关心宽度变化（高度变化是结果）
+            lastWidth = width;
+
+            // 尺寸变了，tooltip 的屏幕坐标就失效了：收起，避免停在错位置
+            if (tooltipVisibleRef.current) {
+                setTooltip(t => (t.visible ? { ...t, visible: false } : t));
+            }
+            applyHeatmapSizing(el, weekCountRef.current);
         });
         observer.observe(el);
 
-        return () => {
-            observer.disconnect();
-            clearTimeout(timer);
-        };
-    }, [buildHeatmap]);
+        return () => observer.disconnect();
+    }, []);
 
     return (
         <>
