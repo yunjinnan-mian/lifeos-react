@@ -8,7 +8,7 @@ export default function WardrobePage() {
   return (
     <div className="wrd-scope">
       <Wardrobe />
-      <NavButton onClick={() => navigate('/')} title="返回地图">🏝️</NavButton>
+      <NavButton onClick={() => navigate('/')} title="返回主页">🏝️</NavButton>
     </div>
   );
 }

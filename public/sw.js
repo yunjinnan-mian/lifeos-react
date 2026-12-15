@@ -1,12 +1,12 @@
 // Service Worker for LifeOS PWA
 // 版本号：每次更新静态资源时，改这里的版本号，旧缓存会自动清理
-const CACHE_NAME = 'lifeos-v1';
+const CACHE_NAME = 'lifeos-v2';
 
 // 需要预缓存的核心文件（离线时也能打开）
 const CORE_ASSETS = [
   '/',
   '/index.html',
-  '/icon-512.jpeg'
+  '/icon-512.png'
 ];
 
 // 安装阶段：预缓存核心资源

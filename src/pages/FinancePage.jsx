@@ -8,7 +8,7 @@ export default function FinancePage() {
   return (
     <div className="fin-scope">
       <Finance />
-      <NavButton onClick={() => navigate('/')} title="返回地图">🏝️</NavButton>
+      <NavButton onClick={() => navigate('/')} title="返回主页">🏝️</NavButton>
     </div>
   );
 }
