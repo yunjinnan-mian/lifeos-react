@@ -1,11 +1,16 @@
-/* 主页：保留右侧三个固定入口（衣柜 / 记账 / Gemini Echo），
-   页面本身只显示问候语与当天日期。 */
+/* 主页：问候语 + 日期 + 三个模块入口。
+   入口是纯排版式设计：彩色小序号 + 大字名称，悬停时划出并上色。 */
 import { useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import NavButton from '../components/NavButton.jsx';
 import './HomePage.css';
 
 const WEEKDAYS = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+
+const ENTRIES = [
+  { index: '01', key: 'wardrobe', name: '衣橱', tone: 'wardrobe', to: '/wardrobe' },
+  { index: '02', key: 'finance', name: '理财', tone: 'finance', to: '/finance' },
+  { index: '03', key: 'echo', name: '对话存档', tone: 'echo', to: null },
+];
 
 function greetingOf(hour) {
   if (hour < 6) return '夜深了';
@@ -26,38 +31,31 @@ export default function HomePage() {
     };
   }, []);
 
-  const openEcho = () => window.open('/gemini_echo.html', '_blank');
+  const handleEntry = (entry) => {
+    if (entry.to) navigate(entry.to);
+    else window.open('/gemini_echo.html', '_blank');
+  };
 
   return (
     <div className="home-scope">
-      {/* 三个固定入口：位置、图标、去向与之前保持一致 */}
-      <NavButton onClick={() => navigate('/wardrobe')} title="衣柜">👗</NavButton>
-      <NavButton onClick={() => navigate('/finance')} title="记账" top="60px">💰</NavButton>
-      <NavButton onClick={openEcho} title="Gemini Echo" top="108px">✦</NavButton>
-
       <main className="home-main">
         <p className="home-eyebrow">LIFE · OS</p>
         <h1 className="home-greeting">{greeting}</h1>
         <p className="home-date">{dateText}</p>
 
-        <div className="home-divider" />
-
-        <nav className="home-entries">
-          <button className="home-entry" type="button" onClick={() => navigate('/wardrobe')}>
-            <span className="home-entry-emoji">👗</span>
-            <span className="home-entry-name">衣橱</span>
-          </button>
-          <button className="home-entry" type="button" onClick={() => navigate('/finance')}>
-            <span className="home-entry-emoji">💰</span>
-            <span className="home-entry-name">理财</span>
-          </button>
-          <button className="home-entry" type="button" onClick={openEcho}>
-            <span className="home-entry-emoji">✦</span>
-            <span className="home-entry-name">对话存档</span>
-          </button>
+        <nav className="home-entries" aria-label="模块入口">
+          {ENTRIES.map((entry) => (
+            <button
+              key={entry.key}
+              type="button"
+              className={`home-entry home-entry--${entry.tone}`}
+              onClick={() => handleEntry(entry)}
+            >
+              <span className="home-entry-index">{entry.index}</span>
+              <span className="home-entry-name">{entry.name}</span>
+            </button>
+          ))}
         </nav>
-
-        <p className="home-foot">衣橱 · 理财 · 对话存档</p>
       </main>
     </div>
   );
