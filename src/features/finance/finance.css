@@ -429,9 +429,9 @@
 }
 
 /* ââ Category Ranking ââââââââââââââââââââââââââââââââââââââ */
-.finance-root #category-ranking-list{ display: flex; flex-direction: column; gap: 10px; overflow-y: auto; padding-right: 5px; }
-.finance-root #category-ranking-list::-webkit-scrollbar{ width: 4px; }
-.finance-root #category-ranking-list::-webkit-scrollbar-thumb{ background: #C4A882; border-radius: 4px; }
+.finance-root .rank-list{ display: flex; flex-direction: column; gap: 10px; overflow-y: auto; padding-right: 5px; }
+.finance-root .rank-list::-webkit-scrollbar{ width: 4px; }
+.finance-root .rank-list::-webkit-scrollbar-thumb{ background: #C4A882; border-radius: 4px; }
 
 .finance-root .rank-item{ display: flex; align-items: center; margin-bottom: 12px; font-size: 13px; }
 .finance-root .rank-idx{
@@ -1318,9 +1318,11 @@
     align-items: start;
 }
 .finance-root .month-bottom > .card{ margin-bottom: 0; }
+/* 消费面板与收入面板之间的间距 */
+.finance-root .month-bottom + .month-bottom{ margin-top: 24px; }
 
 /* 排行榜条目：选中态 / 悬浮态（数据由 utils/stats 统一算好传入） */
-.finance-root #category-ranking-list{ gap: 6px; }
+.finance-root .rank-list{ gap: 6px; }
 .finance-root .rank-item{
     align-items: flex-start;
     margin-bottom: 0;
@@ -1378,7 +1380,8 @@
 .finance-root .drill-date{ font-family: var(--font-pixel); font-size: 10px; color: var(--text-sub); }
 .finance-root .drill-desc{ overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-main); }
 .finance-root .drill-amt{ font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 700; color: var(--c-survive); }
-.finance-root .drill-amt.refund{ color: var(--c-income); }
+.finance-root .drill-amt.refund,
+.finance-root .drill-amt.income{ color: var(--c-income); }
 .finance-root .drill-foot{
     display: flex;
     align-items: center;

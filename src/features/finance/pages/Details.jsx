@@ -419,7 +419,7 @@ const Details = memo(function Details({ initialFilter }) {
     const [colFilters, setColFilters] = useState(() => ({
         dateMonth: initialFilter?.month ? [initialFilter.month] : [],
         dateDay: '',
-        type: [],
+        type: initialFilter?.type ? [initialFilter.type] : [],
         cat1: [],
         cat2: initialFilter?.cat2 ? [initialFilter.cat2] : [],
         desc: '',

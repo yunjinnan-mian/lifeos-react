@@ -8,15 +8,15 @@
 
 import { memo } from 'react';
 
-function RankingList({ items, totalExp, activeCatId, onSelect }) {
+function RankingList({ items, total, activeCatId, onSelect, emptyText = '本月暂无数据' }) {
     if (!items || items.length === 0) {
-        return <div className="rank-empty">本月暂无消费数据</div>;
+        return <div className="rank-empty">{emptyText}</div>;
     }
 
     return (
-        <div id="category-ranking-list">
+        <div className="rank-list">
             {items.map((item, idx) => {
-                const pct = totalExp > 0 ? (item.amount / totalExp) * 100 : 0;
+                const pct = total > 0 ? (item.amount / total) * 100 : 0;
                 const isActive = item.catId === activeCatId;
                 return (
                     <div

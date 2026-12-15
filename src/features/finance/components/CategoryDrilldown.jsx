@@ -8,13 +8,16 @@
 import { memo } from 'react';
 import { normalizeDate } from '../utils/stats';
 
-/** 支出流水展示：退款是负数，显示成 "+金额" 更直观 */
-function fmtAmount(value) {
+/** 流水展示：支出显示 "-金额"，收入显示 "+金额"；负数（退款/冲销）反向显示 */
+function fmtAmount(value, kind) {
     const n = Number(value) || 0;
-    return `${n < 0 ? '+' : '-'}${Math.abs(n).toLocaleString('zh-CN', { maximumFractionDigits: 2 })}`;
+    const sign = kind === 'income'
+        ? (n < 0 ? '-' : '+')
+        : (n < 0 ? '+' : '-');
+    return `${sign}${Math.abs(n).toLocaleString('zh-CN', { maximumFractionDigits: 2 })}`;
 }
 
-const CategoryDrilldown = memo(function CategoryDrilldown({ category, drill, monthLabel, onOpenAll, cardRef }) {
+const CategoryDrilldown = memo(function CategoryDrilldown({ category, drill, monthLabel, onOpenAll, cardRef, kind = 'expense' }) {
     if (!category) {
         return (
             <div className="card drill-card" ref={cardRef}>
@@ -45,8 +48,8 @@ const CategoryDrilldown = memo(function CategoryDrilldown({ category, drill, mon
                             <div key={t.id} className="drill-row">
                                 <span className="drill-date">{normalizeDate(t.date).slice(5, 10)}</span>
                                 <span className="drill-desc" title={t.desc || ''}>{t.desc || '—'}</span>
-                                <span className={`drill-amt${(Number(t.amount) || 0) < 0 ? ' refund' : ''}`}>
-                                    {fmtAmount(t.amount)}
+                                <span className={`drill-amt${kind === 'income' ? ' income' : (Number(t.amount) || 0) < 0 ? ' refund' : ''}`}>
+                                    {fmtAmount(t.amount, kind)}
                                 </span>
                             </div>
                         ))}

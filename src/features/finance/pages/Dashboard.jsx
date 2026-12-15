@@ -8,18 +8,16 @@
 // 年度与月度共用 utils/stats 的同一套口径，避免两处数字对不上。
 // ============================================================
 
-import { useState, useEffect, useCallback, useMemo, useRef, memo } from 'react';
+import { useState, useCallback, useMemo, memo } from 'react';
 import { useFinance } from '../index';
 import { YearPills, MonthPills } from '../components/TimePills';
 import KpiHud from '../components/KpiHud';
 import Heatmap from '../components/Heatmap';
-import RankingList from '../components/RankingList';
-import CategoryDrilldown from '../components/CategoryDrilldown';
+import CategoryBoard from '../components/CategoryBoard';
 import TrendChart from '../components/TrendChart';
 import {
     normalizeDate, currentMonthKey,
     getYearStats, getMonthStats, getYearTrend,
-    getMonthCategoryRanking, getMonthCategoryTxs,
 } from '../utils/stats';
 
 // 热力图图例（结构固定，放模块级避免每次渲染重建）
@@ -77,8 +75,6 @@ const Dashboard = memo(function Dashboard({ onJumpToCategory }) {
     }), [rawData]);
 
     const [pickedMonth, setPickedMonth] = useState(null);
-    // 排行榜里选中的分类（只在本页展开明细，不跳转）
-    const [drillCat, setDrillCat] = useState(null);
     const newestMonth = useMemo(() => getNewestMonth(data.txs), [data.txs]);
 
     // 用户没手动选过月份时，始终跟着最新数据走（数据异步加载完成后自动落到最新月），
@@ -105,50 +101,15 @@ const Dashboard = memo(function Dashboard({ onJumpToCategory }) {
         [data.txs, activeYear, data.cats]
     );
 
-    // 当月排行榜 + 选中分类的就地明细（点击排行榜只切换选中，不跳转）
-    const ranking = useMemo(
-        () => getMonthCategoryRanking(data.txs, activeMonth, data.cats, 8),
-        [data.txs, activeMonth, data.cats]
+    // 两块面板的「查看全部」：跳到明细页并带上 { 分类, 月份, 收支类型 } 筛选
+    const openExpenseAll = useCallback(
+        (catId) => onJumpToCategory?.(catId, activeMonth, 'expense'),
+        [onJumpToCategory, activeMonth]
     );
-    // 切月后原来选中的分类可能没有记录，自动回落到当月第一名
-    const selectedCatId = useMemo(() => {
-        if (drillCat && ranking.some(r => r.catId === drillCat)) return drillCat;
-        return ranking[0]?.catId || '';
-    }, [drillCat, ranking]);
-    const selectedCategory = useMemo(
-        () => ranking.find(r => r.catId === selectedCatId) || null,
-        [ranking, selectedCatId]
+    const openIncomeAll = useCallback(
+        (catId) => onJumpToCategory?.(catId, activeMonth, 'income'),
+        [onJumpToCategory, activeMonth]
     );
-    const drill = useMemo(
-        () => getMonthCategoryTxs(data.txs, activeMonth, selectedCatId, 100),
-        [data.txs, activeMonth, selectedCatId]
-    );
-
-    // 明细面板高度对齐左侧排行榜：实测排行榜卡片高度，写成 CSS 变量
-    // （直接改样式、不经过 state，避免首帧先用自适应高度再跳成固定高度）
-    const monthBottomRef = useRef(null);
-    const rankCardRef = useRef(null);
-    useEffect(() => {
-        const grid = monthBottomRef.current;
-        const card = rankCardRef.current;
-        if (!grid || !card) return undefined;
-        const observer = new ResizeObserver(() => {
-            grid.style.setProperty('--drill-h', `${card.offsetHeight}px`);
-        });
-        observer.observe(card);
-        return () => observer.disconnect();
-    }, []);
-
-    // ── 排行榜点击：只切选中；窄屏（面板会堆到下方）时把它滚进视野 ──
-    const drillRef = useRef(null);
-    const handleSelectRanking = useCallback((catId) => {
-        setDrillCat(catId);
-        if (window.innerWidth <= 900) {
-            requestAnimationFrame(() => {
-                drillRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            });
-        }
-    }, []);
 
     const [y, m] = activeMonth.split('-');
     const periodLabel = `${y}年${m}月`;
@@ -295,28 +256,31 @@ const Dashboard = memo(function Dashboard({ onJumpToCategory }) {
                 />
             </div>
 
-            <div className="month-bottom" ref={monthBottomRef}>
-                <div className="card" ref={rankCardRef}>
-                    <div className="card-header">
-                        <div className="title">消费排行榜 (Top)</div>
-                        <span className="sub-label">{periodLabel} · 点击查看明细</span>
-                    </div>
-                    <RankingList
-                        items={ranking}
-                        totalExp={monthStats.exp}
-                        activeCatId={selectedCatId}
-                        onSelect={handleSelectRanking}
-                    />
-                </div>
+            {/* 消费：排行 + 就地明细 */}
+            <CategoryBoard
+                kind="expense"
+                title="消费排行榜 (Top)"
+                emptyText="本月暂无消费数据"
+                monthLabel={periodLabel}
+                month={activeMonth}
+                txs={data.txs}
+                cats={data.cats}
+                total={monthStats.exp}
+                onOpenAll={openExpenseAll}
+            />
 
-                <CategoryDrilldown
-                    category={selectedCategory}
-                    drill={drill}
-                    monthLabel={periodLabel}
-                    onOpenAll={() => onJumpToCategory?.(selectedCatId, activeMonth)}
-                    cardRef={drillRef}
-                />
-            </div>
+            {/* 收入：结构完全对称的一块 */}
+            <CategoryBoard
+                kind="income"
+                title="收入排行 (Top)"
+                emptyText="本月暂无收入数据"
+                monthLabel={periodLabel}
+                month={activeMonth}
+                txs={data.txs}
+                cats={data.cats}
+                total={monthStats.inc}
+                onOpenAll={openIncomeAll}
+            />
 
         </div>
     );

@@ -77,17 +77,16 @@ export function getMonthStats(txs, month) {
 }
 
 /**
- * 当月消费分类排行（Top N）。
- * 口径与 KPI 一致：只算 expense，排除平账 / 调账 / 转账。
- * 分类名与配色在这里一次解析好，排行榜和"就地展开"的明细面板共用，
- * 避免两处各查一遍、颜色也可能不一致。
+ * 当月分类排行（Top N），kind 决定统计收入还是支出。
+ * 口径与 KPI 一致：排除平账 / 调账 / 转账。
+ * 分类名与配色在这里一次解析好，排行榜和"就地展开"的明细面板共用。
  */
-export function getMonthCategoryRanking(txs, month, cats, limit = 8) {
+export function getMonthCategoryRanking(txs, month, cats, { kind = 'expense', limit = 8 } = {}) {
     const prefix = String(month);
     const totals = new Map();   // catId -> { amount, count }
 
     (txs || []).forEach(t => {
-        if (!isStatTx(t) || t.type !== 'expense') return;
+        if (!isStatTx(t) || t.type !== kind) return;
         if (!normalizeDate(t.date).startsWith(prefix)) return;
         const catId = t.cat2 || '其他';
         const item = totals.get(catId) || { amount: 0, count: 0 };
@@ -116,7 +115,7 @@ export function getMonthCategoryRanking(txs, month, cats, limit = 8) {
 }
 
 /** 某个分类在某月的流水（按金额递减，供 Dashboard 就地展开查看） */
-export function getMonthCategoryTxs(txs, month, catId, limit = 100) {
+export function getMonthCategoryTxs(txs, month, catId, { kind = 'expense', limit = 100 } = {}) {
     if (!catId) return { items: [], total: 0, count: 0 };
 
     const prefix = String(month);
@@ -124,7 +123,7 @@ export function getMonthCategoryTxs(txs, month, catId, limit = 100) {
     let total = 0;
 
     (txs || []).forEach(t => {
-        if (!isStatTx(t) || t.type !== 'expense') return;
+        if (!isStatTx(t) || t.type !== kind) return;
         if ((t.cat2 || '其他') !== catId) return;
         if (!normalizeDate(t.date).startsWith(prefix)) return;
         total += Number(t.amount) || 0;

@@ -90,8 +90,8 @@ function FinanceApp() {
     // 这里把「分类 + 月份」作为初始筛选传过去（此前 catId 被丢弃，功能坏了）。
     const [detailsFilter, setDetailsFilter] = useState(null);
 
-    const handleJumpToCategory = useCallback((catId, month) => {
-        setDetailsFilter(catId ? { cat2: catId, month } : null);
+    const handleJumpToCategory = useCallback((catId, month, type) => {
+        setDetailsFilter(catId ? { cat2: catId, month, type } : null);
         setActivePage('details');
     }, []);
 
