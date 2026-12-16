@@ -51,10 +51,25 @@ function FinanceApp() {
     // ── 侧边栏折叠状态 ────────────────────────────────────
     const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
 
-    // ── 全局 ESC 快捷键：无条件切换侧边栏折叠/展开 ─────────────
+    // ── 全局 ESC 快捷键：只在“没有正在操作的对象”时折叠/展开侧栏 ─────
+    // 之前无条件响应 Esc：用户在筛选下拉、搜索框里按 Esc 想关闭浮层，
+    // 结果侧栏先收起来，像是“按了没反应/反应错对象”。
     useEffect(() => {
         const handleKeyDown = (e) => {
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
+                e.preventDefault();
+                setIsSidebarCollapsed(prev => !prev);
+                return;
+            }
             if (e.key === 'Escape') {
+                const ae = document.activeElement;
+                const isTyping = ae && (
+                    ae.tagName === 'INPUT' ||
+                    ae.tagName === 'TEXTAREA' ||
+                    ae.tagName === 'SELECT' ||
+                    ae.isContentEditable
+                );
+                if (isTyping || document.querySelector('.fd-portal')) return;
                 setIsSidebarCollapsed(prev => !prev);
             }
         };
