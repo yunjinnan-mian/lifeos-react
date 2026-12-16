@@ -13,6 +13,10 @@
 // 5. 打字时不再先把 textarea 高度归零：否则列表底部编辑时页面总高度每键
 //    缩短一次，浏览器会夹取 scrollTop / 做锚定补偿，表现为"每输入一个字
 //    就往下跳一下"。只有内容变短或窗口尺寸变化时才归零重测。
+// 6. 首屏加载时 Tailwind / 字体 / 布局可能还没稳定，layout effect 量到的
+//    高度是临时的（表现为最后一行下半部分被裁掉，点进输入框才恢复）。
+//    挂载后补量一次，并在字体就绪、textarea 自身宽度变化（侧栏折叠、
+//    滚动条出现、样式后注入）时重新量高。
 // ============================================================
 
 import { useState, useCallback, useRef, memo, useMemo, useEffect, useLayoutEffect } from 'react';
@@ -57,6 +61,28 @@ const AutoResizeTextarea = memo(function AutoResizeTextarea({
     const innerRef = useRef(null);
     const lastValueRef = useRef(value);
     const lastTickRef = useRef(measureTick);
+    const firstMeasureRef = useRef(true);
+
+    // 统一的量高入口：force=true 时先把 height 归零再量（内容变短 / 外部
+    // 布局变化）。归零会短暂改变页面总高度，量完在同一同步块里还原滚动位置。
+    const measureHeight = useCallback((force) => {
+        const el = innerRef.current;
+        if (!el) return;
+
+        // 滚动容器由 DOM 自身向上找：归零测量会短暂改变页面总高度，需要
+        // 在同一帧内测完还原 scrollTop，避免浏览器夹取造成的可见跳动。
+        const scroller = force ? el.closest('[data-notes-scroll]') : null;
+        const savedTop  = scroller ? scroller.scrollTop : null;
+
+        if (force) el.style.height = 'auto';
+        const nextHeight = el.scrollHeight;
+        if (force || Math.round(el.offsetHeight) !== Math.round(nextHeight)) {
+            el.style.height = `${nextHeight}px`;
+        }
+        if (savedTop != null && scroller && scroller.scrollTop !== savedTop) {
+            scroller.scrollTop = savedTop;
+        }
+    }, []);
 
     useLayoutEffect(() => {
         const el = innerRef.current;
@@ -64,24 +90,68 @@ const AutoResizeTextarea = memo(function AutoResizeTextarea({
 
         const forced  = measureTick !== lastTickRef.current;
         const shorter = value.length < lastValueRef.current;
+        const first   = firstMeasureRef.current;
         lastTickRef.current = measureTick;
         lastValueRef.current = value;
+        firstMeasureRef.current = false;
 
-        const needReset = forced || shorter;
-        // 滚动容器由 DOM 自身向上找：归零测量会短暂改变页面总高度，需要
-        // 在同一帧内测完还原 scrollTop，避免浏览器夹取造成的可见跳动。
-        const scroller  = needReset ? el.closest('[data-notes-scroll]') : null;
-        const savedTop  = scroller ? scroller.scrollTop : null;
+        // 首次挂载时也归零重测：此时继承的可能是 rows=1 的默认高度，或
+        // 上一轮样式未稳定时留下的高度。挂载阶段归零不会打断输入。
+        measureHeight(first || forced || shorter);
+    }, [value, measureTick, measureHeight]);
 
-        if (needReset) el.style.height = 'auto';
-        const nextHeight = el.scrollHeight;
-        if (Math.round(el.offsetHeight) !== Math.round(nextHeight)) {
-            el.style.height = `${nextHeight}px`;
-        }
-        if (savedTop != null && scroller && scroller.scrollTop !== savedTop) {
-            scroller.scrollTop = savedTop;
-        }
-    }, [value, measureTick]);
+    // 挂载后补量：首帧 layout effect 可能早于 Tailwind / 字体 / 布局稳定，
+    // 读到的 scrollHeight 是临时值。双 rAF 保证浏览器完成一次真正绘制后再量。
+    useEffect(() => {
+        let raf1 = 0;
+        let raf2 = 0;
+        raf1 = requestAnimationFrame(() => {
+            raf1 = 0;
+            raf2 = requestAnimationFrame(() => {
+                raf2 = 0;
+                measureHeight(true);
+            });
+        });
+        return () => {
+            if (raf1) cancelAnimationFrame(raf1);
+            if (raf2) cancelAnimationFrame(raf2);
+        };
+    }, [measureHeight]);
+
+    // 字体就绪后再量：字体度量变化会改变换行，旧高度会裁掉最后一行。
+    useEffect(() => {
+        if (!document.fonts || !document.fonts.ready) return undefined;
+        let cancelled = false;
+        document.fonts.ready.then(() => {
+            if (!cancelled) measureHeight(true);
+        });
+        return () => { cancelled = true; };
+    }, [measureHeight]);
+
+    // 监听 textarea 自身宽度：侧栏折叠 / 滚动条出现 / 样式后注入都会让
+    // 文本重新换行，而 window.innerWidth 不一定变化（measureTick 抓不到）。
+    // 只在宽度真正变化时重测；自身高度变化触发 observer 时直接忽略。
+    useEffect(() => {
+        const el = innerRef.current;
+        if (!el || typeof ResizeObserver === 'undefined') return undefined;
+        let lastWidth = el.clientWidth;
+        let raf = 0;
+        const observer = new ResizeObserver(() => {
+            const width = el.clientWidth;
+            if (Math.abs(width - lastWidth) < 0.5) return;
+            lastWidth = width;
+            if (raf) return;
+            raf = requestAnimationFrame(() => {
+                raf = 0;
+                measureHeight(true);
+            });
+        });
+        observer.observe(el);
+        return () => {
+            observer.disconnect();
+            if (raf) cancelAnimationFrame(raf);
+        };
+    }, [measureHeight]);
 
     // 用回调 ref 同时满足"内部量高"和"外部聚焦"两个需求，避免 forwardRef 包装
     const setRef = useCallback((el) => {
