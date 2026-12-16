@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:archive-template": "node scripts/build-archive-template.mjs",
+    "prebuild": "npm run build:archive-template",
     "lint": "eslint .",
     "preview": "vite preview"
   },

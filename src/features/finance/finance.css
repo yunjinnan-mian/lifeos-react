@@ -2621,6 +2621,9 @@
     .finance-root .flow-row.selecting{
         grid-template-columns: 24px 22px minmax(0, 1fr) auto;
     }
+
+
+
     .finance-root .flow-time{ display: none; }
     .finance-root .flow-ico{ width: 22px; height: 22px; font-size: 12px; }
     .finance-root .flow-desc{ font-size: 12px; }
@@ -2778,5 +2781,49 @@
 @media (max-width: 480px){
     .finance-root .mobile-topbar > span:last-child,
     .finance-root .mobile-topbar > span:not(.mobile-topbar-title){ display: none !important; }
+}
+
+
+/* ── 封存副本：只读标识 ─────────────────────────────────── */
+.finance-root .sidebar-archive-badge{
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin: -22px 10px 18px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: rgba(196,168,130,0.12);
+    font-size: 10px;
+    letter-spacing: 0.4px;
+    color: rgba(196,168,130,0.82);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.finance-root .archive-watermark{
+    position: fixed;
+    right: 14px;
+    bottom: 14px;
+    z-index: 60;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 6px 10px;
+    border-radius: 999px;
+    background: rgba(43, 36, 28, 0.82);
+    color: #F1E3C8;
+    font-size: 11px;
+    font-family: var(--font-pixel, monospace);
+    letter-spacing: 0.5px;
+    box-shadow: 0 4px 14px rgba(0,0,0,0.22);
+    pointer-events: none;
+    user-select: none;
+}
+@media (max-width: 768px){
+    .finance-root .archive-watermark{
+        right: auto;
+        left: 14px;
+        bottom: 14px;
+    }
 }
 

@@ -46,13 +46,18 @@ export function useFinance() {
 // ════════════════════════════════════════════════════════════
 function FinanceApp() {
     const { toast, showToast } = useToast();
+    const financeHook = useFinanceData(showToast);
+    const { loadFromFirebase, checkSubs, archiveMode, archiveMeta } = financeHook;
+
     // 允许 ?page=details 深链（也方便浏览器自测/收藏某一页）
     const [activePage, setActivePage] = useState(() => {
         try {
             const fromQuery = new URLSearchParams(window.location.search).get('page');
             const fromHash = window.location.hash.replace('#', '');
             const page = fromQuery || fromHash;
-            const allowed = ['notes', 'assets', 'dashboard', 'journal', 'fifo', 'details', 'settings'];
+            const allowed = archiveMode
+                ? ['notes', 'assets', 'dashboard', 'fifo', 'details']
+                : ['notes', 'assets', 'dashboard', 'journal', 'fifo', 'details', 'settings'];
             return allowed.includes(page) ? page : 'dashboard';
         } catch {
             return 'dashboard';
@@ -96,14 +101,17 @@ function FinanceApp() {
     const closeSub    = useCallback(() => setSubModalOpen(false), []);
 
     // ── 数据层（注入 showToast，不再在 hook 内管理 toast）───
-    const financeHook = useFinanceData(showToast);
-    const { loadFromFirebase, checkSubs } = financeHook;
+    // useFinanceData 已在 archiveMode 下直接从内嵌 JSON 初始化，无需再请求云端。
 
     // ── 清空数据 ──────────────────────────────────────────
     const clearData = useClearData({ showToast });
 
     // ── 初始化加载 ────────────────────────────────────────
     useEffect(() => {
+        if (archiveMode) {
+            showToast(`📦 已加载 ${archiveMeta?.year || ''} 封存副本（只读）`);
+            return;
+        }
         showToast('☁️ 正在从云端加载数据...');
         loadFromFirebase()
             .then(() => { checkSubs(); showToast('✅ 数据加载完成'); })
@@ -155,6 +163,8 @@ function FinanceApp() {
                     onClearData={clearData}
                     isCollapsed={isSidebarCollapsed}
                     onToggleCollapse={handleToggleCollapse}
+                    archiveMode={archiveMode}
+                    archiveYear={archiveMeta?.year}
                 />
 
                 {/* ── 主内容区 ────────────────────────── */}
@@ -164,26 +174,37 @@ function FinanceApp() {
                     {activePage === 'dashboard' && (
                         <Dashboard onJumpToCategory={handleJumpToCategory} />
                     )}
-                    {activePage === 'journal' && (
+                    {activePage === 'journal' && !archiveMode && (
                         <Journal onOpenSub={handleOpenSub} />
                     )}
                     {activePage === 'details' && <Details initialFilter={detailsFilter} />}
-                    {activePage === 'settings' && <Settings />}
+                    {activePage === 'settings' && !archiveMode && <Settings />}
                     {activePage === 'fifo' && <FifoCenter />}
                 </div>
 
-                {/* ── 浮动快速记账 ────────────────────── */}
-                <QuickPanel />
+                {/* ── 浮动快速记账（封存副本不提供写入）──── */}
+                {!archiveMode && <QuickPanel />}
 
                 {/* ── 弹窗层 ──────────────────────────── */}
-                <ExportModal
-                    open={exportOpen}
-                    onClose={closeExport}
-                />
-                <SubscriptionModal
-                    open={subModalOpen}
-                    onClose={closeSub}
-                />
+                {!archiveMode && (
+                    <ExportModal
+                        open={exportOpen}
+                        onClose={closeExport}
+                    />
+                )}
+                {!archiveMode && (
+                    <SubscriptionModal
+                        open={subModalOpen}
+                        onClose={closeSub}
+                    />
+                )}
+
+                {/* ── 封存标识 ────────────────────────── */}
+                {archiveMode && (
+                    <div className="archive-watermark" title="只读封存副本：修改不会保存">
+                        <i className="ri-archive-line" /> {archiveMeta?.year} 封存 · 只读
+                    </div>
+                )}
 
                 {/* ── Toast ───────────────────────────── */}
                 <Toast visible={toast.visible} msg={toast.msg} type={toast.type} />

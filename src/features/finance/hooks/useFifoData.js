@@ -4,6 +4,7 @@ import { FinanceDB } from '../../../lib/db';
 import { useFinance } from '../index'; // 直接接入你主应用的上下文
 import { doc, deleteDoc, setDoc } from 'firebase/firestore';
 import { db } from '../../../lib/firebase';
+import { getFinanceArchive } from '../archive/archiveMode';
 
 // ISO 8601: W1 是包含该年第一个星期四的那一周
 function isoW1Monday(year) {
@@ -16,6 +17,7 @@ export function useFifoData() {
   // 核心改动 1：直接从主应用获取全部数据和方法
   const { data, setData, updateData, showToast } = useFinance();
   const allTxs = data?.txs ||[];
+  const archive = getFinanceArchive();
 
   // 1. 动态提取所有存在的年份（因为 allTxs 在内存里，这一步瞬间完成）
   const availableYears = useMemo(() => {
@@ -37,11 +39,12 @@ export function useFifoData() {
     }
   },[availableYears, activeYear]);
 
-  const [budgets, setBudgets] = useState({});
-  const[loading, setLoading] = useState(true);
+  const [budgets, setBudgets] = useState(() => (archive ? (archive.fifo?.budgets || {}) : {}));
+  const[loading, setLoading] = useState(() => !archive);
 
   // 3. 只有“预算(Budget)”这个专属数据才需要去 Firebase 拉
   useEffect(() => {
+    if (archive) return () => {};
     let isMounted = true;
     setLoading(true);
     FinanceDB.getFifoBudgets(activeYear).then(res => {
@@ -53,7 +56,7 @@ export function useFifoData() {
       if (isMounted) setLoading(false);
     });
     return () => { isMounted = false; };
-  }, [activeYear]);
+  }, [activeYear, archive]);
 
   // 4. 计算 52 周的数据排布
   const weeklyData = useMemo(() => {
@@ -122,10 +125,10 @@ export function useFifoData() {
     
     setBudgets(prev => {
       const next = { ...prev, [weekKey]: val };
-      FinanceDB.saveFifoBudgets(targetYear, next).catch(e => console.error('保存失败', e));
+      if (!archive) FinanceDB.saveFifoBudgets(targetYear, next).catch(e => console.error('保存失败', e));
       return next;
     });
-  }, [activeYear]);
+  }, [activeYear, archive]);
 
   // 6. 切换交易的记账池 (🪙/🏦)
   const toggleTransactionPool = useCallback(async (tx) => {
@@ -138,13 +141,15 @@ export function useFifoData() {
       txs: prev.txs.map(t => String(t.id) === String(tx.id) ? { ...t, pool: newPool } : t)
     }));
 
+    if (archive) return;
+
     try {
       await setDoc(doc(db, 'transactions', String(tx.id)), { pool: newPool, updatedAt: new Date().toISOString() }, { merge: true });
     } catch (e) {
       console.error('切换记账池失败', e);
       if(showToast) showToast('网络错误，状态切换失败');
     }
-  }, [setData, showToast]);
+  }, [setData, showToast, archive]);
 
   // 7. 抽屉内删除交易：同步更新外层
   const deleteTransaction = useCallback(async (id) => {
@@ -164,13 +169,15 @@ export function useFifoData() {
       }));
     }
 
+    if (archive) return;
+
     try {
       await deleteDoc(doc(db, 'transactions', id));
       if(showToast) showToast('已删除');
     } catch (e) {
       console.error('交易删除失败', e);
     }
-  },[allTxs, data, setData, updateData, showToast]);
+  },[allTxs, data, setData, updateData, showToast, archive]);
 
   return {
     loading,

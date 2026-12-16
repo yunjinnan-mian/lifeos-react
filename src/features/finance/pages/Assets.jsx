@@ -7,28 +7,36 @@ import { useState, useEffect, useMemo, memo } from 'react';
 import { db } from '../../../lib/firebase';
 import { doc, getDoc, setDoc, collection, getDocs, deleteDoc } from 'firebase/firestore';
 import { useFinance } from '../index';
+import { getFinanceArchive } from '../archive/archiveMode';
 
 // ── Firebase 数据层 ───────────────────────────────────────
 const ACCOUNTS_REF  = doc(db, 'config', 'assets_accounts');
 const SNAPSHOTS_COL = 'assets_snapshots';
 
 async function fetchAccounts() {
+    const archive = getFinanceArchive();
+    if (archive) return archive.assets?.accounts ?? [];
     const snap = await getDoc(ACCOUNTS_REF);
     return snap.exists() ? (snap.data().accounts ?? []) :[];
 }
 async function persistAccounts(accounts) {
+    if (getFinanceArchive()) return;
     await setDoc(ACCOUNTS_REF, { accounts, updatedAt: new Date().toISOString() });
 }
 async function fetchSnapshots() {
+    const archive = getFinanceArchive();
+    if (archive) return [...(archive.assets?.snapshots ?? [])].sort((a, b) => String(a.date).localeCompare(String(b.date)));
     const snap = await getDocs(collection(db, SNAPSHOTS_COL));
     const list =[];
     snap.forEach(d => list.push(d.data()));
     return list.sort((a, b) => a.date.localeCompare(b.date));
 }
 async function persistSnapshot(snapshot) {
+    if (getFinanceArchive()) return;
     await setDoc(doc(db, SNAPSHOTS_COL, snapshot.id), { ...snapshot, updatedAt: new Date().toISOString() });
 }
 async function removeSnapshot(id) {
+    if (getFinanceArchive()) return;
     await deleteDoc(doc(db, SNAPSHOTS_COL, id));
 }
 
@@ -39,7 +47,7 @@ function fmtDate(d) {
     if (!d) return '';
     const clean = d.replace('T', ' ');
     const [datePart, timePart] = clean.split(' ');
-    const [y, m, day] = datePart.split('-');
+    const [, m, day] = datePart.split('-');
     let res = `${parseInt(m)}月${parseInt(day)}日`;
     if (timePart) {
         const [hh, min] = timePart.split(':');
@@ -55,7 +63,7 @@ function getTodayDateTime() {
 
 // ════════════════════════════════════════════════════════════
 const Assets = memo(function Assets() {
-    const { showToast, data } = useFinance();
+    const { showToast, data, archiveMode } = useFinance();
 
     const [accounts,  setAccounts]  = useState([]);
     const [snapshots, setSnapshots] = useState([]);
@@ -81,7 +89,7 @@ const Assets = memo(function Assets() {
     },[]);
 
     // ── 派生数据计算 (倒序排列，最新在最上) ────────────────
-    const txs = data?.txs || [];
+    const txs = useMemo(() => data?.txs || [], [data]);
 
     const rows = useMemo(() => {
         // 辅助函数：标准化日期时间为 YYYY-MM-DD HH:mm:ss
@@ -240,6 +248,9 @@ const Assets = memo(function Assets() {
                 </div>
                 
                 <div className="flex gap-3">
+                    {!archiveMode && (
+                        <>
+
                     <button 
                         onClick={() => setIsManagingAcc(!isManagingAcc)}
                         className="px-4 py-2 rounded-xl border border-surface-variant text-sm font-semibold text-on-surface-variant hover:text-primary hover:bg-surface-variant/50 transition-colors"
@@ -257,11 +268,14 @@ const Assets = memo(function Assets() {
                     >
                         <i className="ri-camera-lens-fill text-lg"></i> 记录今日快照
                     </button>
+                        </>
+                    )}
+
                 </div>
             </div>
 
             {/* 账户管理面板 */}
-            {isManagingAcc && (
+            {isManagingAcc && !archiveMode && (
                 <div className="max-w-4xl mx-auto mb-8 p-6 rounded-2xl border border-surface-variant bg-surface-bright animate-fade-in-down">
                     <h3 className="text-sm font-bold text-primary mb-4">🏦 管理资产账户</h3>
                     <div className="flex gap-2 mb-4">
@@ -450,6 +464,9 @@ type="datetime-local" value={formDate} onChange={e => setFormDate(e.target.value
                                     )}
                                     
                                     <div className="flex items-center gap-2">
+                                        {!archiveMode && (
+                                            <>
+
                                         <button 
                                             onClick={(e) => { 
                                                 e.stopPropagation(); 
@@ -468,6 +485,8 @@ type="datetime-local" value={formDate} onChange={e => setFormDate(e.target.value
                                         >
                                             <i className="ri-delete-bin-line text-lg"></i>
                                         </button>
+                                        </>
+                                        )}
                                         <i className={`ri-arrow-down-s-line text-xl text-outline transition-transform duration-300 ${isExpanded ? 'rotate-180' : ''}`}></i>
                                     </div>
                                 </div>

@@ -15,6 +15,22 @@ import {
 import { INITIAL_DATA, DEFAULT_CATS } from '../utils/constants';
 import { getDomainForCat } from '../utils/catMap';
 import { normalizeAccounts, getTypeAccount, applyTxImpact } from '../utils/accounts';
+import { getFinanceArchive } from '../archive/archiveMode';
+
+// ── 封存副本：直接把内嵌数据整理成运行时结构 ─────────────────
+function buildArchiveInitialData(archive) {
+    const src = archive?.data || {};
+    const d = { ...INITIAL_DATA, ...src };
+    if (!Array.isArray(d.cats) || d.cats.length === 0) d.cats = DEFAULT_CATS.map(c => ({ ...c }));
+    if (!Array.isArray(d.acc)) d.acc = [];
+    if (!Array.isArray(d.tpls)) d.tpls = [];
+    if (!Array.isArray(d.txs)) d.txs = [];
+    if (!Array.isArray(d.history)) d.history = [];
+    if (!Array.isArray(d.subs)) d.subs = [];
+    if (!Array.isArray(d.memoBlocks)) d.memoBlocks = [];
+    if (!d.rules || typeof d.rules !== 'object') d.rules = {};
+    return d;
+}
 
 // ── 数据迁移（旧格式兼容）────────────────────────────────────
 function migrateOldData(loadedData) {
@@ -107,12 +123,20 @@ function sanitizeForFirestore(obj) {
 
 // ════════════════════════════════════════════════════════════
 export function useFinanceData(showToast) {
-    const [data, setData] = useState(() => ({
-        ...INITIAL_DATA,
-        cats: DEFAULT_CATS.map(c => ({ ...c })),
-        acc: INITIAL_DATA.acc.map(a => ({ ...a })),
-        tpls: INITIAL_DATA.tpls.map(t => ({ ...t })),
-    }));
+    // 封存副本：整份数据来自内嵌 JSON，不读也不写 Firestore
+    const archive = getFinanceArchive();
+    const archiveMode = Boolean(archive);
+
+    const [data, setData] = useState(() => (
+        archiveMode
+            ? buildArchiveInitialData(archive)
+            : {
+                ...INITIAL_DATA,
+                cats: DEFAULT_CATS.map(c => ({ ...c })),
+                acc: INITIAL_DATA.acc.map(a => ({ ...a })),
+                tpls: INITIAL_DATA.tpls.map(t => ({ ...t })),
+            }
+    ));
     const [loading, setLoading] = useState(false);
 
     // 最新 data 的引用：写入时需要读 cats/acc，但不想把异步副作用塞进
@@ -120,8 +144,19 @@ export function useFinanceData(showToast) {
     const dataRef = useRef(data);
     useEffect(() => { dataRef.current = data; }, [data]);
 
+    // 封存副本：所有云端写入都被拦截。组件层仍可本地交互，但关闭页面即丢弃。
+    const blockArchiveWrite = useCallback((label = '修改') => {
+        showToast(`📦 封存副本只读：${label}不会保存`, 'error');
+    }, [showToast]);
+    const assertWritable = useCallback((label = '修改') => {
+        if (!archiveMode) return;
+        blockArchiveWrite(label);
+        throw new Error('FINANCE_ARCHIVE_READ_ONLY');
+    }, [archiveMode, blockArchiveWrite]);
+
     // ── Firebase: 加载 ────────────────────────────────────
     const loadFromFirebase = useCallback(async () => {
+        if (archiveMode) return dataRef.current;
         setLoading(true);
         try {
             // 1. 加载配置（账户/模版/规则/订阅/历史/分类）
@@ -178,13 +213,14 @@ export function useFinanceData(showToast) {
         } finally {
             setLoading(false);
         }
-    }, [showToast]);
+    }, [archiveMode, showToast]);
 
     // ── Firebase: 保存配置 ────────────────────────────────
     // 注意：这里不再写 memoBlocks。备忘录由 Notes 用字段级 merge 单独保存，
     // 整包写入会把渲染期的备忘录快照覆盖回云端——尤其在云端加载失败、
     // 本地退回空 memoBlocks 后随手改个分类，就会把云端的备忘录清空。
     const saveConfigToFirebase = useCallback(async (currentData) => {
+        if (archiveMode) return;
         await setDoc(doc(db, 'config', 'finance_config'), {
             acc: currentData.acc,
             tpls: currentData.tpls,
@@ -194,20 +230,26 @@ export function useFinanceData(showToast) {
             cats: currentData.cats,
             updatedAt: new Date().toISOString(),
         });
-    }, []);
+    }, [archiveMode]);
 
     const saveData = useCallback((currentData) => {
+        if (archiveMode) {
+            blockArchiveWrite('分类 / 模板 / 规则修改');
+            return;
+        }
         saveConfigToFirebase(currentData).catch(e => {
             console.error('Config 保存失败', e);
             showToast('云端同步失败: ' + e.message, 'error');
         });
-    }, [saveConfigToFirebase, showToast]);
+    }, [archiveMode, blockArchiveWrite, saveConfigToFirebase, showToast]);
 
     // ── 只更新备忘录字段（字段级 merge）──────────────────────
     // 备忘录是高频自动保存，若走 saveData 会把本地的 acc / rules / cats /
     // subs 整包快照一起写回云端：多端或多标签页同时编辑时，会互相覆盖与
     // 备忘录无关的数据。这里只 merge memoBlocks，其它字段一律不动。
     const saveMemoBlocks = useCallback((memoBlocks) => {
+        // 封存副本：备忘录可继续输入，但不落库，也不弹提示打断阅读
+        if (archiveMode) return;
         setDoc(doc(db, 'config', 'finance_config'), {
             memoBlocks,
             updatedAt: new Date().toISOString(),
@@ -215,11 +257,12 @@ export function useFinanceData(showToast) {
             console.error('备忘录保存失败', e);
             showToast('备忘录同步失败: ' + e.message, 'error');
         });
-    }, [showToast]);
+    }, [archiveMode, showToast]);
 
     // ── Firebase: 写入单条交易 ────────────────────────────
     // 失败时抛出：调用方（快速记账等）要据此回滚/提示，不能"显示成功但云端没有"
     const writeTxToFirebase = useCallback(async (tx, cats) => {
+        assertWritable('记账');
         const txId = String(tx.id);
         const rawObj = {
             ...tx,
@@ -237,10 +280,11 @@ export function useFinanceData(showToast) {
             throw e;
         }
         return txObj;
-    }, [showToast]);
+    }, [assertWritable, showToast]);
 
     // ── addTx：写入单条交易并同步内存状态 ─────────────────
     const addTx = useCallback(async (txData) => {
+        assertWritable('记账');
         const txId = String(txData.id || (Date.now() + Math.random()));
         const tx = { ...txData, id: txId };
         const txObj = await writeTxToFirebase(tx, dataRef.current.cats || []);
@@ -253,12 +297,13 @@ export function useFinanceData(showToast) {
             return { ...prev, txs };
         });
         return txObj;
-    }, [writeTxToFirebase]);
+    }, [assertWritable, writeTxToFirebase]);
 
     // ── addTxWithAccount：交易 + 账户余额一次批写 ──────────
     // 快速记账用：交易文档和 config.acc 放在同一个 writeBatch 里，
     // 要么都成功、要么都失败；避免"账记上了、余额没落库"的旧问题。
     const addTxWithAccount = useCallback(async (txData, accId, delta) => {
+        assertWritable('快速记账');
         const txId = String(txData.id || (Date.now() + Math.random()));
         const tx = { ...txData, id: txId };
         const cats = dataRef.current.cats || [];
@@ -295,10 +340,11 @@ export function useFinanceData(showToast) {
             return { ...prev, txs, acc: nextAcc };
         });
         return txObj;
-    }, [showToast]);
+    }, [assertWritable, showToast]);
 
     // ── addTxBatch：批量写入（账单导入用）────────────────
     const addTxBatch = useCallback(async (txList) => {
+        assertWritable('批量导入');
         const BATCH_SIZE = 499;
         let txObjs = [];
         let currentCats = [];
@@ -344,12 +390,13 @@ export function useFinanceData(showToast) {
             }
         }
         return txObjs;
-    }, [showToast]);
+    }, [assertWritable, showToast]);
 
     // ── delTx ─────────────────────────────────────────────
     // 删除交易与回滚账户余额放进同一个 batch：之前只删交易、
     // 余额只在本地 setState（不落库），刷新后余额会“复活”。
     const delTx = useCallback(async (txOrId) => {
+        assertWritable('删除交易');
         const snapshot = dataRef.current;
         const asObject = txOrId && typeof txOrId === 'object';
         const id = String(asObject ? txOrId.id : txOrId);
@@ -381,13 +428,14 @@ export function useFinanceData(showToast) {
             acc: nextAcc,
             txs: prev.txs.filter(t => String(t.id) !== id),
         }));
-    }, [showToast]);
+    }, [assertWritable, showToast]);
 
     // ── updateTxWithAccount：编辑交易 + 修正两个账户桶 ────────
     // 先回滚旧交易对账户的影响，再应用新交易；这样改金额、
     // 改收支类型（支出 ↔ 收入）时余额都能正确迁移，并与交易
     // 文档一起原子写入 Firestore。
     const updateTxWithAccount = useCallback(async (prevTx, nextTx) => {
+        assertWritable('修改交易');
         const snapshot = dataRef.current;
         const cats = snapshot.cats || [];
         const prev = snapshot.txs.find(t => String(t.id) === String(prevTx?.id)) || prevTx;
@@ -438,7 +486,7 @@ export function useFinanceData(showToast) {
             txs: state.txs.map(t => (String(t.id) === id ? txObj : t)),
         }));
         return txObj;
-    }, [showToast]);
+    }, [assertWritable, showToast]);
 
     // ── updateAcc：更新账户余额 ────────────────────────────
     const updateAcc = useCallback((accId, delta) => {
@@ -466,6 +514,7 @@ export function useFinanceData(showToast) {
 
     // ── checkSubs：检查周期订阅到期自动入账 ───────────────
     const checkSubs = useCallback(() => {
+        if (archiveMode) return;
         setData(prev => {
             if (!prev.subs || prev.subs.length === 0) return prev;
             const today = new Date().toISOString().slice(0, 10);
@@ -484,7 +533,7 @@ export function useFinanceData(showToast) {
             showToast('📅 周期订阅已自动处理');
             return { ...prev, subs: newSubs };
         });
-    }, [showToast]);
+    }, [archiveMode, showToast]);
 
     // ── 更新 data 的通用方法（用于弹窗保存等）────────────
     const updateData = useCallback((updater) => {
@@ -499,6 +548,8 @@ export function useFinanceData(showToast) {
         setData,
         updateData,
         loading,
+        archiveMode,
+        archiveMeta: archive,
         loadFromFirebase,
         saveData,
         saveMemoBlocks,
@@ -513,6 +564,8 @@ export function useFinanceData(showToast) {
     }), [
         data,
         loading,
+        archiveMode,
+        archive,
         setData,
         updateData,
         loadFromFirebase,

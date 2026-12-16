@@ -2,7 +2,7 @@
 // Finance Pro — Sidebar 侧边栏
 // ============================================================
 
-import { useState, useContext, memo } from 'react';
+import { useState, memo } from 'react';
 import { FinanceContext } from '../index';
 
 const NAV_ITEMS = [
@@ -24,7 +24,7 @@ const PAGE_TITLES = {
     fifo:      'FIFO 成本',
 };
 
-function Sidebar({ activePage, onNav, onOpenExportModal, onClearData, isCollapsed, onToggleCollapse }) {
+function Sidebar({ activePage, onNav, onOpenExportModal, onClearData, isCollapsed, onToggleCollapse, archiveMode = false, archiveYear }) {
     const [mobileOpen, setMobileOpen] = useState(false);
 
     const toggleSidebar = () => {
@@ -75,28 +75,43 @@ function Sidebar({ activePage, onNav, onOpenExportModal, onClearData, isCollapse
                 <div className="logo">
                     <span><i className="ri-wallet-3-fill" /> Finance Pro</span>
                 </div>
+                {archiveMode && (
+                    <div className="sidebar-archive-badge">
+                        <i className="ri-archive-line" /> {archiveYear || ''} 封存 · 只读
+                    </div>
+                )}
 
-                {/* 主导航 */}
-                {renderNavItems(NAV_ITEMS, activePage, handleNav)}
+                {/* 主导航（封存副本不显示会写库的页面） */}
+                {renderNavItems(
+                    archiveMode ? NAV_ITEMS.filter(i => i.id !== 'journal') : NAV_ITEMS,
+                    activePage,
+                    handleNav
+                )}
 
                 {/* 底部工具区 */}
                 <div style={{ marginTop: 'auto', borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: 10 }}>
-                    <button
-                        className={`nav-item${activePage === 'settings' ? ' active' : ''}`}
-                        onClick={() => handleNav('settings')}
-                    >
-                        <i className="ri-settings-3-line" /><span>系统设置</span>
-                    </button>
-                    <button className="nav-item" onClick={() => { onOpenExportModal?.(); closeMobile(); }}>
-                        <i className="ri-archive-line" /><span>年终封存</span>
-                    </button>
-                    <button
-                        className="nav-item"
-                        style={{ color: 'var(--c-survive)' }}
-                        onClick={() => { onClearData?.(); closeMobile(); }}
-                    >
-                        <i className="ri-delete-bin-line" /><span>清空数据</span>
-                    </button>
+                    {!archiveMode && (
+                        <button
+                            className={`nav-item${activePage === 'settings' ? ' active' : ''}`}
+                            onClick={() => handleNav('settings')}
+                        >
+                            <i className="ri-settings-3-line" /><span>系统设置</span>
+                        </button>
+                    )}
+                    {!archiveMode && (
+                        <button className="nav-item" onClick={() => { onOpenExportModal?.(); closeMobile(); }}>
+                            <i className="ri-archive-line" /><span>年终封存</span>
+                        </button>
+                    )}
+                    {!archiveMode && (
+                        <button
+                            className="nav-item"
+                            style={{ color: 'var(--c-survive)' }}
+                            onClick={() => { onClearData?.(); closeMobile(); }}
+                        >
+                            <i className="ri-delete-bin-line" /><span>清空数据</span>
+                        </button>
+                    )}
                 </div>
             </div>
         </>

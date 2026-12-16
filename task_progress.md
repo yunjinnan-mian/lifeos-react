@@ -20,3 +20,14 @@
 cd lifeos-react && npx vite build
 # 输出：✓ built in 3.97s，125 modules transformed，无报错
 ```
+
+## 年终封存 v2（单文件整工具归档）
+
+- [x] `scripts/build-archive-template.mjs`：构建时生成 `public/finance-archive-template.html`（整包 JS/CSS/Tailwind/RemixIcon 内联）
+- [x] `src/features/finance/archive/archiveMode.js`：读取内嵌 JSON，正常页面返回 null
+- [x] `main.jsx` / `App.jsx`：file:// 打开封存页时跳过 Router，直接渲染 Finance
+- [x] `useFinanceData.js`：封存模式从内嵌数据初始化，所有 Firestore 写入被拦截
+- [x] `ExportModal.jsx`：选择年份 → 注入数据 → 下载只读 HTML（含资产快照 / FIFO 预算）
+- [x] `Sidebar` / `index.jsx`：封存页隐藏记账、系统设置、清空、快速记账，显示只读标识
+- [x] `npm run build` 前自动重建模板
+- [x] 用 1953 笔真实数据端到端验证：总览 / 明细 / FIFO / 资产 / 备忘录均可用，0 个 Firestore 请求，0 个运行时错误

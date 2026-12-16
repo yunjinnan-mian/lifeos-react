@@ -18,6 +18,7 @@ import {
     normalizeDate, currentMonthKey,
     getYearStats, getMonthStats, getYearTrend,
 } from '../utils/stats';
+import { isFinanceArchive } from '../archive/archiveMode';
 
 // 热力图图例（颜色直接引用 CSS 变量，和 heatmap-cell 的样式同源）
 const HEATMAP_LEGEND = [
@@ -49,14 +50,15 @@ function getNewestMonth(txs) {
     return newest ? newest.slice(0, 7) : currentMonthKey();
 }
 
-function getYears(txs) {
+function getYears(txs, includeCurrent = true) {
     const set = new Set();
     txs.forEach(t => {
         const cd = normalizeDate(t.date);
         if (cd) set.add(cd.slice(0, 4));
     });
     // 今年永远可选：即使还没有记录，也能切到"今年"看空面板
-    set.add(String(new Date().getFullYear()));
+    // 封存副本例外：只展示归档年份，避免出现一个永远空的 2027 胶囊
+    if (includeCurrent) set.add(String(new Date().getFullYear()));
     return [...set].sort();
 }
 
@@ -88,7 +90,8 @@ const Dashboard = memo(function Dashboard({ onJumpToCategory }) {
     const activeMonth = pickedMonth || newestMonth;
     const activeYear  = activeMonth.slice(0, 4);
 
-    const years  = useMemo(() => getYears(data.txs), [data.txs]);
+    const archiveMode = isFinanceArchive();
+    const years  = useMemo(() => getYears(data.txs, !archiveMode), [data.txs, archiveMode]);
     const months = useMemo(() => getMonthsOfYear(data.txs, activeYear), [data.txs, activeYear]);
 
     const handleSelectYear = useCallback((y) => {
