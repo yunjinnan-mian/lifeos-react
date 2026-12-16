@@ -74,7 +74,7 @@ function getMonthsOfYear(txs, year) {
 // ════════════════════════════════════════════════════════════
 
 const Dashboard = memo(function Dashboard({ onJumpToCategory }) {
-    const { data: rawData } = useFinance();
+    const { data: rawData, availableYears, loadYear } = useFinance();
 
     // 统一日期格式：下游 Heatmap / 图表都按 YYYY-MM-DD 取值
     const data = useMemo(() => ({
@@ -91,14 +91,22 @@ const Dashboard = memo(function Dashboard({ onJumpToCategory }) {
     const activeYear  = activeMonth.slice(0, 4);
 
     const archiveMode = isFinanceArchive();
-    const years  = useMemo(() => getYears(data.txs, !archiveMode), [data.txs, archiveMode]);
+    const years = useMemo(() => {
+        const set = new Set((availableYears || []).map(String));
+        // 线上永远给“今年”留一个入口：即使还没有第一笔记录，也能切过去开始记。
+        if (!archiveMode) set.add(String(new Date().getFullYear()));
+        if (set.size === 0) return getYears(data.txs, false);
+        return [...set].sort();
+    }, [availableYears, archiveMode, data.txs]);
     const months = useMemo(() => getMonthsOfYear(data.txs, activeYear), [data.txs, activeYear]);
 
-    const handleSelectYear = useCallback((y) => {
-        const ym = getMonthsOfYear(data.txs, y);
-        // 该年没有任何记录时月份也归位到 1 月，避免月份标题停留在别的年份
+    const handleSelectYear = useCallback(async (y) => {
+        // 年份没加载过时，先按年拉取；加载完成后再定位到该年最新月份。
+        const merged = await loadYear?.(y);
+        const list = merged || data.txs;
+        const ym = getMonthsOfYear(list, y);
         setPickedMonth(ym.length > 0 ? ym[ym.length - 1] : `${y}-01`);
-    }, [data.txs]);
+    }, [loadYear, data.txs]);
 
     const handleSelectMonth = useCallback((m) => setPickedMonth(m), []);
 

@@ -63,7 +63,7 @@ function getTodayDateTime() {
 
 // ════════════════════════════════════════════════════════════
 const Assets = memo(function Assets() {
-    const { showToast, data, archiveMode } = useFinance();
+    const { showToast, data, archiveMode, loadYears } = useFinance();
 
     const [accounts,  setAccounts]  = useState([]);
     const [snapshots, setSnapshots] = useState([]);
@@ -90,6 +90,16 @@ const Assets = memo(function Assets() {
 
     // ── 派生数据计算 (倒序排列，最新在最上) ────────────────
     const txs = useMemo(() => data?.txs || [], [data]);
+
+    // 资产快照会跨年对比；懒加载模式下把快照涉及到的年份补进来，
+    // 否则“账单统计 / 平账误差”会只用当前年数据算，数字不准。
+    useEffect(() => {
+        if (archiveMode || snapshots.length === 0) return;
+        const years = [...new Set(
+            snapshots.map(s => String(s.date || '').slice(0, 4)).filter(y => /^\d{4}$/.test(y))
+        )];
+        if (years.length > 0) loadYears?.(years);
+    }, [snapshots, archiveMode, loadYears]);
 
     const rows = useMemo(() => {
         // 辅助函数：标准化日期时间为 YYYY-MM-DD HH:mm:ss

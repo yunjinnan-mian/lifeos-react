@@ -423,7 +423,7 @@ const FilterTrigger = memo(function FilterTrigger({ label, filterType, filterSta
 });
 
 const Details = memo(function Details({ initialFilter }) {
-    const { data, updateTxWithAccount, delTx, showToast } = useFinance();
+    const { data, updateTxWithAccount, delTx, showToast, loadYear, loadAllYears } = useFinance();
 
     // ── 筛选状态 ─────────────────────────────────────────
     const [filterKey, setFilterKey] = useState('');        // 全局搜索（说明列文本）
@@ -470,6 +470,15 @@ const Details = memo(function Details({ initialFilter }) {
         amountMin: '',
         amountMax: '',
     }));
+
+    // 从总览页「在账单明细中查看全部」跳转时，目标年份可能还没加载：
+    // 先拉取该年份，再应用月份筛选，避免进来是空列表。
+    useEffect(() => {
+        const month = initialFilter?.month;
+        if (!month) return;
+        const year = normalizeMonthKey(month).slice(0, 4);
+        if (/^\d{4}$/.test(year)) loadYear?.(year);
+    }, [initialFilter, loadYear]);
 
     // 编辑状态（原生 <dialog>）
     const [editingTx, setEditingTx] = useState(null);
@@ -746,25 +755,38 @@ const Details = memo(function Details({ initialFilter }) {
             {
                 key: 'thisMonth', label: '本月',
                 active: noYear && noDay && colFilters.dateMonth.length === 1 && colFilters.dateMonth[0] === thisMonth,
-                apply: () => setColFilters(prev => ({ ...prev, dateYear: '', dateMonth: [thisMonth], dateDay: '' })),
+                apply: () => {
+                    loadYear?.(thisMonth.slice(0, 4));
+                    setColFilters(prev => ({ ...prev, dateYear: '', dateMonth: [thisMonth], dateDay: '' }));
+                },
             },
             {
                 key: 'lastMonth', label: '上月',
                 active: noYear && noDay && colFilters.dateMonth.length === 1 && colFilters.dateMonth[0] === lastMonth,
-                apply: () => setColFilters(prev => ({ ...prev, dateYear: '', dateMonth: [lastMonth], dateDay: '' })),
+                apply: () => {
+                    loadYear?.(lastMonth.slice(0, 4));
+                    setColFilters(prev => ({ ...prev, dateYear: '', dateMonth: [lastMonth], dateDay: '' }));
+                },
             },
             {
                 key: 'thisYear', label: '今年',
                 active: colFilters.dateYear === thisYear && colFilters.dateMonth.length === 0 && noDay,
-                apply: () => setColFilters(prev => ({ ...prev, dateYear: thisYear, dateMonth: [], dateDay: '' })),
+                apply: () => {
+                    loadYear?.(thisYear);
+                    setColFilters(prev => ({ ...prev, dateYear: thisYear, dateMonth: [], dateDay: '' }));
+                },
             },
             {
                 key: 'all', label: '全部日期',
                 active: noYear && noDay && colFilters.dateMonth.length === 0,
-                apply: clearDateFilter,
+                apply: () => {
+                    // “全部日期”跨所有年份：显式点它时才把所有年份拉全
+                    loadAllYears?.();
+                    clearDateFilter();
+                },
             },
         ];
-    }, [colFilters, clearDateFilter]);
+    }, [colFilters, clearDateFilter, loadYear, loadAllYears]);
 
     const filterChips = useMemo(() => {
         const chips = [];

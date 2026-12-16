@@ -11,11 +11,50 @@ import {
     getDoc, getDocs,
     setDoc,
     writeBatch,
+    query, where,
+    arrayUnion,
 } from 'firebase/firestore';
 import { INITIAL_DATA, DEFAULT_CATS } from '../utils/constants';
 import { getDomainForCat } from '../utils/catMap';
 import { normalizeAccounts, getTypeAccount, applyTxImpact } from '../utils/accounts';
 import { getFinanceArchive } from '../archive/archiveMode';
+
+// ── 年份分片 ────────────────────────────────────────────────
+// 交易按 date 的 YYYY 前缀分年；不额外给每条数据加 year 字段。
+function txYear(tx) {
+    const m = String(tx?.date || '').match(/^(\d{4})/);
+    return m ? m[1] : '';
+}
+
+function yearsFromTxs(txs) {
+    const set = new Set();
+    (txs || []).forEach(t => { const y = txYear(t); if (y) set.add(y); });
+    return [...set].sort();
+}
+
+function mergeTxs(a, b) {
+    const map = new Map();
+    (a || []).forEach(t => map.set(String(t.id), t));
+    (b || []).forEach(t => map.set(String(t.id), t));
+    return [...map.values()].sort((x, y) => String(y.date || '').localeCompare(String(x.date || '')));
+}
+
+const YEAR_START = (year) => `${year}-01-01`;
+const YEAR_END_EXCLUSIVE = (year) => `${Number(year) + 1}-01-01`;
+
+async function fetchYearTxs(year) {
+    const snap = await getDocs(query(
+        collection(db, 'transactions'),
+        where('date', '>=', YEAR_START(year)),
+        where('date', '<', YEAR_END_EXCLUSIVE(year)),
+    ));
+    const list = [];
+    snap.forEach(d => {
+        const raw = d.data();
+        list.push(raw.id ? raw : { ...raw, id: d.id });
+    });
+    return list.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+}
 
 // ── 封存副本：直接把内嵌数据整理成运行时结构 ─────────────────
 function buildArchiveInitialData(archive) {
@@ -139,6 +178,15 @@ export function useFinanceData(showToast) {
     ));
     const [loading, setLoading] = useState(false);
 
+    // ── 年份索引 / 已加载年份 ───────────────────────────────
+    // config/finance_years 只存年份列表，不存明细；明细按年用 date 范围查询。
+    const archiveYears = archiveMode ? yearsFromTxs(archive.data?.txs) : [];
+    const [availableYears, setAvailableYears] = useState(() => archiveYears);
+    const yearsRef = useRef(availableYears);
+    const loadedYearsRef = useRef(new Set(archiveYears));
+    const yearLoadsRef = useRef(new Map());
+    useEffect(() => { yearsRef.current = availableYears; }, [availableYears]);
+
     // 最新 data 的引用：写入时需要读 cats/acc，但不想把异步副作用塞进
     // setState 的 updater（StrictMode 下 updater 会被调用两次，可能重复写库）。
     const dataRef = useRef(data);
@@ -153,6 +201,76 @@ export function useFinanceData(showToast) {
         blockArchiveWrite(label);
         throw new Error('FINANCE_ARCHIVE_READ_ONLY');
     }, [archiveMode, blockArchiveWrite]);
+
+    // ── 按年加载（懒加载核心）────────────────────────────
+    const persistYearsToIndex = useCallback((newYears) => {
+        if (archiveMode || !newYears || newYears.length === 0) return;
+        setDoc(doc(db, 'config', 'finance_years'), {
+            years: arrayUnion(...newYears),
+            updatedAt: new Date().toISOString(),
+        }, { merge: true }).catch(e => console.error('年份索引保存失败', e));
+    }, [archiveMode]);
+
+    // 同一年的并发请求会复用同一个 Promise；成功后才标记为已加载，
+    // 查询失败不会把年份“永久标记为已加载”，用户可以重试。
+    const loadYears = useCallback(async (yearList) => {
+        if (archiveMode) return dataRef.current.txs;
+
+        const wanted = [...new Set((yearList || []).map(String).filter(y => /^\d{4}$/.test(y)))];
+        const tasks = [];
+        wanted.forEach(y => {
+            if (loadedYearsRef.current.has(y)) return;
+            let p = yearLoadsRef.current.get(y);
+            if (!p) {
+                p = fetchYearTxs(y)
+                    .then(list => {
+                        loadedYearsRef.current.add(y);
+                        return list;
+                    })
+                    .finally(() => { yearLoadsRef.current.delete(y); });
+                yearLoadsRef.current.set(y, p);
+            }
+            tasks.push(p);
+        });
+
+        if (tasks.length === 0) return dataRef.current.txs;
+
+        try {
+            const lists = await Promise.all(tasks);
+            const incoming = lists.flat();
+            // 只有真正查到交易的年份才进入全局年份索引；点开一个空年份不会污染索引。
+            const yearsWithData = [...new Set(incoming.map(txYear).filter(Boolean))];
+            const mergedYears = [...new Set([...yearsRef.current, ...yearsWithData])].sort();
+            yearsRef.current = mergedYears;
+            setAvailableYears(mergedYears);
+            persistYearsToIndex(mergedYears);
+            setData(prev => ({ ...prev, txs: mergeTxs(prev.txs, incoming) }));
+            return mergeTxs(dataRef.current.txs, incoming);
+        } catch (e) {
+            console.error('按年份加载失败', e);
+            showToast(`加载 ${wanted.join('/')} 年数据失败: ${e.message}`, 'error');
+            return dataRef.current.txs;
+        }
+    }, [archiveMode, persistYearsToIndex, showToast]);
+
+    const loadYear = useCallback((year) => loadYears([year]), [loadYears]);
+    const loadAllYears = useCallback(() => loadYears(yearsRef.current), [loadYears]);
+
+    // 新写入/导入的交易若属于新年份，同步扩展年份索引（不写每条数据的 year）
+    const registerYears = useCallback((list) => {
+        const ys = [...new Set((list || []).map(String).filter(y => /^\d{4}$/.test(y)))];
+        if (ys.length === 0) return;
+        const newYears = ys.filter(y => !yearsRef.current.includes(y));
+        if (newYears.length > 0) {
+            const next = [...yearsRef.current, ...newYears].sort();
+            yearsRef.current = next;
+            setAvailableYears(next);
+            persistYearsToIndex(next);
+        }
+        // 注意：不要在这里把年份标记为“已完整加载”。
+        // addTx 可能只带来该年份的一条交易，其它历史交易还在云端；
+        // 标记已加载会导致点年份时跳过查询、只显示这一条。
+    }, [persistYearsToIndex]);
 
     // ── Firebase: 加载 ────────────────────────────────────
     const loadFromFirebase = useCallback(async () => {
@@ -179,11 +297,52 @@ export function useFinanceData(showToast) {
                 if (cfg.memoBlocks && cfg.memoBlocks.length) loadedData.memoBlocks = cfg.memoBlocks;
             }
 
-            // 2. 加载交易记录
-            const txSnap = await getDocs(collection(db, 'transactions'));
-            loadedData.txs = [];
-            txSnap.forEach(d => loadedData.txs.push(d.data()));
-            loadedData.txs.sort((a, b) => new Date(b.date) - new Date(a.date));
+            // 2. 年份索引 + 默认只加载最近一年
+            //    首次升级时没有索引：做一次全量扫描建立索引（一次性）。
+            const metaRef = doc(db, 'config', 'finance_years');
+            let yearList = [];
+            let metaExists = false;
+            try {
+                const metaSnap = await getDoc(metaRef);
+                if (metaSnap.exists() && Array.isArray(metaSnap.data().years)) {
+                    yearList = [...new Set(metaSnap.data().years.map(String).filter(y => /^\d{4}$/.test(y)))].sort();
+                    metaExists = true;
+                }
+            } catch (e) {
+                console.warn('年份索引读取失败，回退到全量扫描', e);
+            }
+
+            let fullDocs = null;
+            if (!metaExists) {
+                const allSnap = await getDocs(collection(db, 'transactions'));
+                fullDocs = allSnap.docs.map(d => {
+                    const raw = d.data();
+                    return raw.id ? raw : { ...raw, id: d.id };
+                });
+                yearList = yearsFromTxs(fullDocs);
+                setDoc(metaRef, {
+                    years: yearList,
+                    updatedAt: new Date().toISOString(),
+                }, { merge: true }).catch(e => console.error('年份索引初始化失败', e));
+            }
+
+            const currentYear = String(new Date().getFullYear());
+            const defaultYear = yearList.includes(currentYear)
+                ? currentYear
+                : (yearList[yearList.length - 1] || currentYear);
+            const allYears = [...new Set([...yearList, defaultYear])].sort();
+            yearsRef.current = allYears;
+            setAvailableYears(allYears);
+
+            let defaultTxs;
+            if (fullDocs) {
+                defaultTxs = fullDocs.filter(t => txYear(t) === defaultYear);
+                defaultTxs.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+            } else {
+                defaultTxs = await fetchYearTxs(defaultYear);
+            }
+            loadedYearsRef.current = new Set([defaultYear]);
+            loadedData.txs = defaultTxs;
 
             // 3. 旧版独立备忘录 → memoBlocks（只迁移一次：字段存在就不再迁移）
             if (!hasMemoField) {
@@ -296,8 +455,9 @@ export function useFinanceData(showToast) {
             else txs.push(txObj);
             return { ...prev, txs };
         });
+        registerYears([txYear(txObj)]);
         return txObj;
-    }, [assertWritable, writeTxToFirebase]);
+    }, [assertWritable, registerYears, writeTxToFirebase]);
 
     // ── addTxWithAccount：交易 + 账户余额一次批写 ──────────
     // 快速记账用：交易文档和 config.acc 放在同一个 writeBatch 里，
@@ -339,8 +499,9 @@ export function useFinanceData(showToast) {
             else txs.push(txObj);
             return { ...prev, txs, acc: nextAcc };
         });
+        registerYears([txYear(txObj)]);
         return txObj;
-    }, [assertWritable, showToast]);
+    }, [assertWritable, registerYears, showToast]);
 
     // ── addTxBatch：批量写入（账单导入用）────────────────
     const addTxBatch = useCallback(async (txList) => {
@@ -376,6 +537,8 @@ export function useFinanceData(showToast) {
             return { ...prev, txs };
         });
 
+        registerYears(txObjs.map(txYear));
+
         // 分批写 Firebase
         for (let i = 0; i < txObjs.length; i += BATCH_SIZE) {
             const batchWrite = writeBatch(db);
@@ -390,7 +553,7 @@ export function useFinanceData(showToast) {
             }
         }
         return txObjs;
-    }, [assertWritable, showToast]);
+    }, [assertWritable, registerYears, showToast]);
 
     // ── delTx ─────────────────────────────────────────────
     // 删除交易与回滚账户余额放进同一个 batch：之前只删交易、
@@ -485,8 +648,9 @@ export function useFinanceData(showToast) {
             acc: nextAcc,
             txs: state.txs.map(t => (String(t.id) === id ? txObj : t)),
         }));
+        registerYears([txYear(txObj)]);
         return txObj;
-    }, [assertWritable, showToast]);
+    }, [assertWritable, registerYears, showToast]);
 
     // ── updateAcc：更新账户余额 ────────────────────────────
     const updateAcc = useCallback((accId, delta) => {
@@ -550,6 +714,10 @@ export function useFinanceData(showToast) {
         loading,
         archiveMode,
         archiveMeta: archive,
+        availableYears,
+        loadYear,
+        loadYears,
+        loadAllYears,
         loadFromFirebase,
         saveData,
         saveMemoBlocks,
@@ -566,6 +734,10 @@ export function useFinanceData(showToast) {
         loading,
         archiveMode,
         archive,
+        availableYears,
+        loadYear,
+        loadYears,
+        loadAllYears,
         setData,
         updateData,
         loadFromFirebase,

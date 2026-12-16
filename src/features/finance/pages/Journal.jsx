@@ -13,7 +13,7 @@ import AiClassifyModal, { useAiClassify, AiClassifyProgressBar } from '../panels
 
 
 const Journal = memo(function Journal({ onOpenSub }) {
-    const { data, addTxBatch, updateData, saveData, showToast } = useFinance();
+    const { data, addTxBatch, updateData, saveData, showToast, loadAllYears } = useFinance();
     const fileInputRef = useRef(null);
     const [ruleModalOpen, setRuleModalOpen] = useState(false);
     const [importing, setImporting] = useState(false);
@@ -33,12 +33,15 @@ const Journal = memo(function Journal({ onOpenSub }) {
     // ── 文件拖拽 / 选择处理 ───────────────────────────────
     const processFile = useCallback(async (file) => {
         if (!file) return;
+        // 导入去重需要和“全部年份”的已有账单比对；
+        // 懒加载模式下当前内存可能只有本年数据，这里显式补全一次。
+        const allTxs = (await loadAllYears?.()) || data.txs;
         const result = await handleFile(file, {
-            acc: data.acc, txs: data.txs, rules: data.rules,
+            acc: data.acc, txs: allTxs, rules: data.rules,
         });
         const { ok, msg } = applyParsed(result, parsedBills);
         showToast(ok ? msg : msg, ok ? 'success' : 'error');
-    }, [handleFile, applyParsed, parsedBills, data, showToast]);
+    }, [handleFile, applyParsed, parsedBills, data, loadAllYears, showToast]);
 
     const handleDrop = useCallback((e) => {
         e.preventDefault();

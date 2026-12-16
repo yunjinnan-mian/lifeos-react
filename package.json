@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "predev": "node scripts/ensure-archive-template.mjs",
     "build": "vite build",
     "build:archive-template": "node scripts/build-archive-template.mjs",
     "prebuild": "npm run build:archive-template",

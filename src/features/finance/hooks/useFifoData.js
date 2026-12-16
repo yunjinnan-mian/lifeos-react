@@ -15,22 +15,29 @@ function isoW1Monday(year) {
 
 export function useFifoData() {
   // 核心改动 1：直接从主应用获取全部数据和方法
-  const { data, setData, updateData, showToast } = useFinance();
-  const allTxs = data?.txs ||[];
+  const {
+    data, setData, updateData, showToast,
+    availableYears: metaYears, loadYear,
+  } = useFinance();
+  const allTxs = useMemo(() => data?.txs || [], [data]);
   const archive = getFinanceArchive();
 
-  // 1. 动态提取所有存在的年份（因为 allTxs 在内存里，这一步瞬间完成）
+  // 1. 年份列表：优先用全局年份索引（config/finance_years），
+  //    否则退回当前内存里已有的年份。FIFO 只按选中的那一年计算。
   const availableYears = useMemo(() => {
+    const fromMeta = (metaYears || []).map(Number).filter(Number.isFinite);
+    if (fromMeta.length > 0) return [...new Set(fromMeta)].sort((a, b) => b - a);
+
     const years = new Set();
     allTxs.forEach(tx => {
       if (tx.date) years.add(parseInt(tx.date.substring(0, 4), 10));
     });
     const arr = Array.from(years).sort((a, b) => b - a);
     return arr.length > 0 ? arr : [new Date().getFullYear()];
-  }, [allTxs]);
+  }, [metaYears, allTxs]);
 
   // 2. 当前激活年份（默认选中数据里最新的一年）
-  const [activeYear, setActiveYear] = useState(availableYears[0] || 2025);
+  const [activeYear, setActiveYear] = useState(availableYears[0] || new Date().getFullYear());
 
   // 兜底同步：如果数据刚加载进来，年份还没对齐，自动对齐
   useEffect(() => {
@@ -39,8 +46,23 @@ export function useFifoData() {
     }
   },[availableYears, activeYear]);
 
-  const [budgets, setBudgets] = useState(() => (archive ? (archive.fifo?.budgets || {}) : {}));
-  const[loading, setLoading] = useState(() => !archive);
+  // 选中的年份如果还没加载，按年拉取（同一 Promise 会复用）。
+  // 等年份索引就绪后再拉，避免在启动瞬间把“今年”误加进索引。
+  useEffect(() => {
+    if (availableYears.length > 0 && availableYears.includes(activeYear)) {
+      loadYear?.(String(activeYear));
+    }
+  }, [activeYear, availableYears, loadYear]);
+
+  const [liveBudgets, setLiveBudgets] = useState({});
+  const [loading, setLoading] = useState(() => !archive);
+
+  // 封存副本：预算从 budgetsByYear 取（兼容旧版单年 budgets）
+  const budgets = useMemo(() => (
+    archive
+      ? (archive.fifo?.budgetsByYear?.[String(activeYear)] ?? archive.fifo?.budgets ?? {})
+      : liveBudgets
+  ), [archive, activeYear, liveBudgets]);
 
   // 3. 只有“预算(Budget)”这个专属数据才需要去 Firebase 拉
   useEffect(() => {
@@ -49,7 +71,7 @@ export function useFifoData() {
     setLoading(true);
     FinanceDB.getFifoBudgets(activeYear).then(res => {
       if (!isMounted) return;
-      setBudgets(res || {});
+      setLiveBudgets(res || {});
       setLoading(false);
     }).catch(e => {
       console.error("加载预算失败", e);
@@ -120,12 +142,13 @@ export function useFifoData() {
 
   // 5. 更新预算并落库
   const handleBudgetChange = useCallback(async (weekKey, newValue) => {
+    if (archive) return;
     const targetYear = activeYear; 
     const val = parseFloat(newValue) || 0;
     
-    setBudgets(prev => {
+    setLiveBudgets(prev => {
       const next = { ...prev, [weekKey]: val };
-      if (!archive) FinanceDB.saveFifoBudgets(targetYear, next).catch(e => console.error('保存失败', e));
+      FinanceDB.saveFifoBudgets(targetYear, next).catch(e => console.error('保存失败', e));
       return next;
     });
   }, [activeYear, archive]);

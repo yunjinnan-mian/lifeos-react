@@ -27,6 +27,8 @@ export function useClearData({ showToast }) {
             }
             // 删除 config
             await deleteDoc(doc(db, 'config', 'finance_config'));
+            // 年份索引也一起清掉；否则下一年会看到“空年份”
+            await deleteDoc(doc(db, 'config', 'finance_years'));
 
             showToast('✅ 云端数据已清空');
             setTimeout(() => window.location.reload(), 800);

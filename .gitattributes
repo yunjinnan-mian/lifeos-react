@@ -1,0 +1,2 @@
+# 构建产物：单文件封存模板（整包 JS/CSS 内联），按二进制处理，避免无意义的文本 diff
+public/finance-archive-template.html -diff
