@@ -43,3 +43,62 @@ export function normalizeAccounts(acc) {
         },
     ];
 }
+
+/**
+ * 应用/回滚一笔流水对账户桶的影响（sign = +1 应用，-1 回滚）。
+ * 编辑流水时先回滚旧交易、再应用新交易，类型变化（支出↔收入）
+ * 才能把余额从旧桶正确迁到新桶；删除则用 -1 回滚。
+ *
+ * 只处理两个桶账户：收入进收入账户，支出进支出账户；
+ * 转账在 from/to 两个账户之间移动；平账按 diffDir 判断方向。
+ */
+export function applyTxImpact(acc, tx, sign = 1) {
+    const list = Array.isArray(acc) ? acc : [];
+    const amount = Number(tx?.amount) || 0;
+    if (!amount || !tx?.type) return list;
+
+    const deltas = new Map();
+    const add = (id, delta) => {
+        if (id === undefined || id === null || id === '') return;
+        const key = String(id);
+        deltas.set(key, (deltas.get(key) || 0) + delta);
+    };
+
+    switch (tx.type) {
+        case 'income': {
+            const target = tx.accId && tx.accId !== 'auto'
+                ? tx.accId
+                : getTypeAccount(list, 'income')?.id;
+            add(target, sign * amount);
+            break;
+        }
+        case 'expense': {
+            const target = tx.accId && tx.accId !== 'auto'
+                ? tx.accId
+                : getTypeAccount(list, 'expense')?.id;
+            add(target, -sign * amount);
+            break;
+        }
+        case 'transfer': {
+            add(tx.accId, -sign * amount);
+            add(tx.toAccId, sign * amount);
+            break;
+        }
+        case 'adjust': {
+            const isInc = tx.diffDir === 'inc' || tx.cat2 === '平账收入';
+            const target = tx.accId && tx.accId !== 'auto'
+                ? tx.accId
+                : getTypeAccount(list, isInc ? 'income' : 'expense')?.id;
+            add(target, sign * (isInc ? amount : -amount));
+            break;
+        }
+        default:
+            break;
+    }
+
+    if (deltas.size === 0) return list;
+    return list.map(a => {
+        const delta = deltas.get(String(a.id));
+        return delta ? { ...a, bal: (Number(a.bal) || 0) + delta } : a;
+    });
+}

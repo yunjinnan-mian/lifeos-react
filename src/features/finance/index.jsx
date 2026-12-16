@@ -46,7 +46,18 @@ export function useFinance() {
 // ════════════════════════════════════════════════════════════
 function FinanceApp() {
     const { toast, showToast } = useToast();
-    const [activePage, setActivePage] = useState('dashboard');
+    // 允许 ?page=details 深链（也方便浏览器自测/收藏某一页）
+    const [activePage, setActivePage] = useState(() => {
+        try {
+            const fromQuery = new URLSearchParams(window.location.search).get('page');
+            const fromHash = window.location.hash.replace('#', '');
+            const page = fromQuery || fromHash;
+            const allowed = ['notes', 'assets', 'dashboard', 'journal', 'fifo', 'details', 'settings'];
+            return allowed.includes(page) ? page : 'dashboard';
+        } catch {
+            return 'dashboard';
+        }
+    });
 
     // ── 侧边栏折叠状态 ────────────────────────────────────
     const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
@@ -69,7 +80,7 @@ function FinanceApp() {
                     ae.tagName === 'SELECT' ||
                     ae.isContentEditable
                 );
-                if (isTyping || document.querySelector('.fd-portal')) return;
+                if (isTyping || document.querySelector('.fd-portal') || document.querySelector('dialog[open]')) return;
                 setIsSidebarCollapsed(prev => !prev);
             }
         };
@@ -86,7 +97,7 @@ function FinanceApp() {
 
     // ── 数据层（注入 showToast，不再在 hook 内管理 toast）───
     const financeHook = useFinanceData(showToast);
-    const { data, loadFromFirebase, checkSubs } = financeHook;
+    const { loadFromFirebase, checkSubs } = financeHook;
 
     // ── 清空数据 ──────────────────────────────────────────
     const clearData = useClearData({ showToast });

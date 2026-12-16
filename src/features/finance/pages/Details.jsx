@@ -1,34 +1,30 @@
 // ============================================================
 // Finance Pro — Details 账单明细
-// 功能：关键词筛选 + 排序 + 编辑 + 删除 + 表头筛选（多选）
-// 优化：虚拟滚动 + React.memo + 搜索防抖
+// 功能：查询层（搜索/筛选/排序）+ 双视图渲染
+//   - 流水时间线：月 → 日（<details>）→ 笔，按日小计
+//   - 对账单：每月一张原生 <table>，时间正序 + 累计净额
+// 查询/分组/汇总都是纯函数（utils/detailsView），视图只负责画。
 // ============================================================
 
 import { useState, useMemo, useCallback, useRef, memo, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useFinance } from '../index';
-import { getCatName, getColorMap, getExpenseOpts, getIncomeOpts, getCatMap, getDomainForCat } from '../utils/catMap';
-import { db } from '../../../lib/firebase';
-import { doc, setDoc } from 'firebase/firestore';
-import { useVirtualizer } from '@tanstack/react-virtual';
-
-// ── Firestore 写入前清理（与 useFinanceData 中一致）──────────
-function sanitizeForFirestore(obj) {
-    const uiOnlyFields = new Set(['mode', 'dir', 'realType', 'isIgnored', 'source']);
-    const cleaned = {};
-    for (const [k, v] of Object.entries(obj)) {
-        if (v === undefined || v === null) continue;
-        if (uiOnlyFields.has(k)) continue;
-        cleaned[k] = v;
-    }
-    return cleaned;
-}
+import { getCatName, getCatMap, getDomainForCat } from '../utils/catMap';
+import {
+    TYPE_LABELS, compareTxAsc,
+    buildFlowMonths, flattenFlowMonths, buildStatementMonths,
+    fmtSignedMoney,
+} from '../utils/detailsView';
+import DetailsFlow from '../components/DetailsFlow';
+import DetailsStatement from '../components/DetailsStatement';
+import TxEditDialog from '../panels/TxEditDialog';
 
 // ── 日期规范化 & 本地月份工具 ───────────────────────────────
 // 微信 / 支付宝账单导出的日期既有 2026-03-05，也有 2026-3-5、2026/3/5，
 // 还可能带时间。明细页的筛选、排序、显示、复制必须基于同一份规范化结果，
 // 否则「3 月」筛选会漏掉未补零的流水，而用户完全看不出原因。
 const pad2 = (n) => String(n).padStart(2, '0');
+const DETAILS_VIEW_KEY = 'finance_details_view';
 
 function normalizeDateStr(d) {
     if (!d) return '';
@@ -55,9 +51,12 @@ function normalizeMonthKey(m) {
     return `${y}-${pad2(mm)}`;
 }
 
-const TYPE_LABELS = { income: '收入', expense: '支出', transfer: '转账', adjust: '平账' };
-
 const fmtNum = (n) => Number(n || 0).toLocaleString('zh-CN', { maximumFractionDigits: 2 });
+const EMPTY_STATEMENT = {
+    months: [],
+    totals: { inc: 0, exp: 0, net: 0, count: 0, otherCount: 0 },
+    closing: 0,
+};
 
 /** 带符号金额：0 不显示正负号，避免出现「-0 / +0」 */
 const signed = (n) => {
@@ -148,41 +147,6 @@ const CopyConfigPopover = memo(function CopyConfigPopover({ anchorEl, onClose, s
             </div>
         </div>,
         document.body
-    );
-});
-
-// ── 多选复选框下拉组件（用于类型/一级/二级）────────
-const MultiCheckDropdown = memo(function MultiCheckDropdown({ options, selectedValues, onChange, onSelectAll, onDeselectAll }) {
-    // options 可能是字符串数组或 {id, name} 对象数组
-    const isObjOpts = options && options.length > 0 && typeof options[0] === 'object';
-
-    const getKey = (opt) => isObjOpts ? opt.id : opt;
-    const getLabel = (opt) => isObjOpts ? opt.name : opt;
-
-    return (
-        <div className="multi-check-list">
-            <div className="multi-check-actions">
-                <button className="btn btn-outline btn-xs" onClick={onSelectAll}>全选</button>
-                <button className="btn btn-outline btn-xs" onClick={onDeselectAll}>取消</button>
-            </div>
-            <div className="multi-check-options">
-                {(options || []).map(opt => {
-                    const key = getKey(opt);
-                    const label = getLabel(opt);
-                    return (
-                        <label key={key} className="multi-check-item">
-                            <input
-                                type="checkbox"
-                                checked={selectedValues.includes(key)}
-                                onChange={() => onChange(key)}
-                                style={{ accentColor: 'var(--primary)' }}
-                            />
-                            <span>{label}</span>
-                        </label>
-                    );
-                })}
-            </div>
-        </div>
     );
 });
 
@@ -426,44 +390,32 @@ const FilterDropdown = memo(function FilterDropdown({ anchorEl, onClose, options
     );
 });
 
-// ── 表头单元格（可筛选）──────────────────────────────────────
-const FilterableTh = memo(function FilterableTh({ className, label, sortable, sortDir, onSort, filterType, filterState, filterOptions, onFilterApply, isFiltered }) {
+// ── 筛选触发器（工具栏里的漏斗按钮）────────────────────────
+const FilterTrigger = memo(function FilterTrigger({ label, filterType, filterState, filterOptions, onApply, isFiltered }) {
     const [open, setOpen] = useState(false);
-    const thRef = useRef(null);
-    const filterBtnRef = useRef(null);
-
-    const handleFilterClick = (e) => {
-        e.stopPropagation();
-        setOpen(v => !v);
-    };
+    const btnRef = useRef(null);
 
     return (
-        <div className={`virt-th ${className || ''}${isFiltered ? ' filtered' : ''}`} ref={thRef}>
-            <span
-                style={{ cursor: sortable ? 'pointer' : 'default', userSelect: 'none', flex: 1, display: 'flex', alignItems: 'center', gap: 2 }}
-                onClick={sortable ? onSort : undefined}
-            >
-                {label}
-                {sortable && sortDir != null && (
-                    <i className={sortDir ? 'ri-sort-desc' : 'ri-sort-asc'} />
-                )}
-            </span>
-            <span
-                ref={filterBtnRef}
-                className="filter-btn"
-                onClick={handleFilterClick}
-                title="筛选"
+        <div className="filter-trigger-wrap">
+            <button
+                type="button"
+                ref={btnRef}
+                className={`filter-trigger${isFiltered ? ' is-filtered' : ''}`}
+                onClick={() => setOpen(v => !v)}
+                aria-expanded={open}
+                title={`筛选${label}`}
             >
                 <i className={isFiltered ? 'ri-filter-fill' : 'ri-filter-line'} />
-            </span>
+                <span>{label}</span>
+            </button>
             {open && (
                 <FilterDropdown
-                    anchorEl={filterBtnRef.current}
+                    anchorEl={btnRef.current}
                     onClose={() => setOpen(false)}
                     type={filterType}
                     options={filterOptions}
                     filterState={filterState}
-                    onApply={onFilterApply}
+                    onApply={onApply}
                 />
             )}
         </div>
@@ -471,12 +423,37 @@ const FilterableTh = memo(function FilterableTh({ className, label, sortable, so
 });
 
 const Details = memo(function Details({ initialFilter }) {
-    const { data, setData, updateData, delTx, showToast } = useFinance();
+    const { data, updateTxWithAccount, delTx, showToast } = useFinance();
 
     // ── 筛选状态 ─────────────────────────────────────────
     const [filterKey, setFilterKey] = useState('');        // 全局搜索（说明列文本）
     const [sortDesc, setSortDesc] = useState(true);
     const [amountSortDir, setAmountSortDir] = useState(null); // null | 'desc' | 'asc'
+
+    // 呈现方式：流水时间线 / 对账单；记住上次选择，日常不必反复切
+    const [viewMode, setViewMode] = useState(() => {
+        try {
+            const fromQuery = new URLSearchParams(window.location.search).get('view');
+            if (fromQuery === 'statement' || fromQuery === 'flow') return fromQuery;
+            return localStorage.getItem(DETAILS_VIEW_KEY) === 'statement' ? 'statement' : 'flow';
+        } catch {
+            return 'flow';
+        }
+    });
+    useEffect(() => {
+        try {
+            localStorage.setItem(DETAILS_VIEW_KEY, viewMode);
+            // 同步 ?view，避免切换后刷新又被旧的深链参数改回去
+            const url = new URL(window.location.href);
+            if (viewMode === 'statement') url.searchParams.set('view', 'statement');
+            else url.searchParams.delete('view');
+            window.history.replaceState(null, '', url);
+        } catch { /* 隐私模式忽略 */ }
+    }, [viewMode]);
+
+    // 选择模式：平时不占 checkbox 列；进入后才在行首出现勾选框
+    const [selectionMode, setSelectionMode] = useState(false);
+    const [collapsedDays, setCollapsedDays] = useState(() => new Set());
 
     // 各列筛选状态（dateMonth/type/cat1/cat2 均为多选数组；dateYear 由快捷视角使用）
     // 从总览页「在账单明细中查看全部」跳转时会带上 { cat2, month }：
@@ -494,9 +471,10 @@ const Details = memo(function Details({ initialFilter }) {
         amountMax: '',
     }));
 
-    // 行内编辑状态
-    const [editingTxId, setEditingTxId] = useState(null);
+    // 编辑状态（原生 <dialog>）
+    const [editingTx, setEditingTx] = useState(null);
     const [editFormData, setEditFormData] = useState({ date: '', cat2: '', desc: '', amount: 0 });
+    const [saving, setSaving] = useState(false);
 
     // 复制配置状态
     const [copyConfigOpen, setCopyConfigOpen] = useState(false);
@@ -504,7 +482,6 @@ const Details = memo(function Details({ initialFilter }) {
     const [selectedTxIds, setSelectedTxIds] = useState(() => new Set()); // 空集 = 未选；复制默认当前筛选全部
     const copyBtnRef = useRef(null);
     const searchInputRef = useRef(null);
-    const selectAllRef = useRef(null);
 
     // ── 搜索防抖 ─────────────────────────────────────────
     const [searchInput, setSearchInput] = useState('');
@@ -606,11 +583,11 @@ const Details = memo(function Details({ initialFilter }) {
         [filterOptions.types]
     );
 
-    // ── 筛选 + 排序 ──────────────────────────────────────
-    const { filteredTxs, totalMatched } = useMemo(() => {
+    // ── 筛选（只做过滤，排序交给各视图）─────────────────
+    const matchedTxs = useMemo(() => {
         const q = filterKey.trim().toLowerCase();
-        const list = txs.filter(t => {
-            // 全局搜索：说明 / 一级 / 二级名称 / 类型中文 / 金额绝对值
+        return txs.filter(t => {
+            // 全局搜索：说明 / 一级 / 二级名称 / 类型中文 / 日期 / 金额绝对值
             if (q) {
                 const absAmt = Math.abs(Number(t.amount) || 0);
                 const hay = [
@@ -642,7 +619,7 @@ const Details = memo(function Details({ initialFilter }) {
             if (colFilters.cat1.length > 0 && !colFilters.cat1.includes(t.cat1)) return false;
             // 二级分类（多选数组）
             if (colFilters.cat2.length > 0 && !colFilters.cat2.includes(t.cat2)) return false;
-            // 说明筛选（列头）
+            // 说明筛选
             if (colFilters.desc && !(t.desc || '').toLowerCase().includes(colFilters.desc.toLowerCase())) return false;
             // 金额范围：按绝对值比较，退款（负数）也能按额度筛出来
             const absAmt = Math.abs(Number(t.amount) || 0);
@@ -650,26 +627,39 @@ const Details = memo(function Details({ initialFilter }) {
             if (colFilters.amountMax !== '' && absAmt > parseFloat(colFilters.amountMax)) return false;
             return true;
         });
-        const sorted = list.sort((a, b) => {
+    }, [txs, filterKey, colFilters, catNameById]);
+
+    const totalMatched = matchedTxs.length;
+
+    // 流水视图：跟随用户的排序（时间 / 金额）
+    const flowTxs = useMemo(() => {
+        if (viewMode !== 'flow') return [];
+        const list = [...matchedTxs];
+        list.sort((a, b) => {
             if (amountSortDir) {
                 const diff = Math.abs(Number(b.amount) || 0) - Math.abs(Number(a.amount) || 0);
-                return amountSortDir === 'desc' ? diff : -diff;
+                if (diff !== 0) return amountSortDir === 'desc' ? diff : -diff;
+                return -compareTxAsc(a, b);
             }
-            // 统一成 ISO 风格再比较：Safari 对 "YYYY-MM-DD HH:mm" 的解析不稳定
-            const bt = new Date((b.date || '').replace(' ', 'T')).getTime();
-            const at = new Date((a.date || '').replace(' ', 'T')).getTime();
-            return sortDesc ? bt - at : at - bt;
+            return sortDesc ? -compareTxAsc(a, b) : compareTxAsc(a, b);
         });
-        // 不再默认截断 30 条：列表由虚拟滚动承载，筛选结果全部可见
-        return { filteredTxs: sorted, totalMatched: sorted.length };
-    }, [txs, filterKey, colFilters, sortDesc, amountSortDir, catNameById]);
+        return list;
+    }, [viewMode, matchedTxs, sortDesc, amountSortDir]);
+
+    // 对账单视图：始终时间正序，累计净额才有意义
+    const statementTxs = useMemo(
+        () => (viewMode === 'statement' ? [...matchedTxs].sort(compareTxAsc) : []),
+        [viewMode, matchedTxs]
+    );
+
+    const viewTxs = viewMode === 'statement' ? statementTxs : flowTxs;
 
     // ── 当前结果摘要（明细页的“结论”）─────────────────────
     const summary = useMemo(() => {
         let inc = 0, exp = 0, incCount = 0, expCount = 0, other = 0;
         let maxAmt = 0, maxDesc = '';
         let minDay = '', maxDay = '';
-        filteredTxs.forEach(t => {
+        matchedTxs.forEach(t => {
             const amt = Number(t.amount) || 0;
             if (t.type === 'income') { inc += amt; incCount += 1; }
             else if (t.type === 'expense') { exp += amt; expCount += 1; }
@@ -690,11 +680,33 @@ const Details = memo(function Details({ initialFilter }) {
             : 0;
         const bal = inc - exp;
         return { inc, exp, bal, incCount, expCount, other, maxAmt, maxDesc, dayCount };
-    }, [filteredTxs]);
+    }, [matchedTxs]);
+
+    // ── 视图分组 ─────────────────────────────────────────
+    const flowMonths = useMemo(
+        () => (viewMode === 'flow' ? buildFlowMonths(flowTxs) : []),
+        [viewMode, flowTxs]
+    );
+    // 按金额排序时不做“月/日分组”（否则同一天会被拆成多段）；
+    // 改成一张平铺的金额榜，由 FlowView 的 flat 分支渲染。
+    const flowItems = useMemo(() => {
+        if (viewMode !== 'flow') return [];
+        if (amountSortDir) {
+            const dayMax = flowTxs.reduce((m, t) => Math.max(m, Math.abs(Number(t.amount) || 0)), 0);
+            return [{ type: 'flat', key: 'flat', txs: flowTxs, dayMax }];
+        }
+        return flattenFlowMonths(flowMonths);
+    }, [viewMode, flowMonths, flowTxs, amountSortDir]);
+    const statement = useMemo(
+        () => (viewMode === 'statement' ? buildStatementMonths(statementTxs) : EMPTY_STATEMENT),
+        [viewMode, statementTxs]
+    );
+    const flowDayKeys = useMemo(
+        () => flowMonths.flatMap(m => m.days.map(d => d.key)),
+        [flowMonths]
+    );
 
     // ── 筛选状态：可见的 chips + 快捷视角 ─────────────────
-    const colorMap = useMemo(() => getColorMap(data.cats), [data.cats]);
-
     const hasDateFilter = !!colFilters.dateYear
         || colFilters.dateMonth.length > 0
         || !!colFilters.dateDay;
@@ -805,127 +817,127 @@ const Details = memo(function Details({ initialFilter }) {
     }, [colFilters, catById, data.cats, filterKey, hasAmountFilter, removeArrayFilter]);
 
 
-    // ── 虚拟滚动 ─────────────────────────────────────────
-    // 行高由 measureElement 实测（移动端会变成多行卡片），estimate 只是首帧估算。
-    const scrollRef = useRef(null);
-    const rowVirtualizer = useVirtualizer({
-        count: filteredTxs.length,
-        getScrollElement: () => scrollRef.current,
-        estimateSize: () => 36,
-        overscan: 8,
-    });
+    // ── 排序 / 折叠控制 ──────────────────────────────────
+    const sortLabel = amountSortDir === 'desc' ? '金额从大到小'
+        : amountSortDir === 'asc' ? '金额从小到大'
+        : sortDesc ? '时间从新到旧' : '时间从旧到新';
 
-    // ── 删除 ─────────────────────────────────────────────
-    const handleDelete = useCallback(async (tx) => {
-        if (!window.confirm('确定删除该交易？')) return;
-        if (tx.type === 'income') {
-            updateData(prev => ({ ...prev, acc: prev.acc.map(a => String(a.id) === String(tx.accId) ? { ...a, bal: a.bal - tx.amount } : a) }));
-        } else if (tx.type === 'expense') {
-            const targetId = tx.accId === 'auto' ? data.acc[0]?.id : tx.accId;
-            updateData(prev => ({ ...prev, acc: prev.acc.map(a => String(a.id) === String(targetId) ? { ...a, bal: a.bal + tx.amount } : a) }));
-        } else if (tx.type === 'transfer') {
-            updateData(prev => ({
-                ...prev, acc: prev.acc.map(a => {
-                    if (String(a.id) === String(tx.accId)) return { ...a, bal: a.bal + tx.amount };
-                    if (String(a.id) === String(tx.toAccId)) return { ...a, bal: a.bal - tx.amount };
-                    return a;
-                })
-            }));
+    const cycleSort = useCallback(() => {
+        if (!amountSortDir) {
+            if (sortDesc) setSortDesc(false);
+            else setAmountSortDir('desc');
+        } else if (amountSortDir === 'desc') {
+            setAmountSortDir('asc');
+        } else {
+            setAmountSortDir(null);
+            setSortDesc(true);
         }
-        await delTx(tx.id);
-        showToast('交易已删除');
-    }, [data.acc, delTx, updateData, showToast]);
+    }, [amountSortDir, sortDesc]);
 
-    // ── 行内编辑：开始编辑 ────────────────────────────────
-    const handleStartEdit = useCallback((t) => {
-        setEditingTxId(t.id);
-        setEditFormData({
-            date: t.date || '',
-            cat2: t.cat2 || '',
-            desc: t.desc || '',
-            amount: t.amount || 0,
+    const allDaysCollapsed = flowDayKeys.length > 0 && flowDayKeys.every(k => collapsedDays.has(k));
+    const toggleCollapseAll = useCallback(() => {
+        setCollapsedDays(allDaysCollapsed ? new Set() : new Set(flowDayKeys));
+    }, [allDaysCollapsed, flowDayKeys]);
+
+    const handleToggleDay = useCallback((dayKey, open) => {
+        setCollapsedDays(prev => {
+            const next = new Set(prev);
+            if (open) next.delete(dayKey);
+            else next.add(dayKey);
+            return next;
         });
     }, []);
 
-    // ── 行内编辑：取消 ────────────────────────────────────
-    const handleCancelEdit = useCallback(() => {
-        setEditingTxId(null);
-        setEditFormData({ date: '', cat2: '', desc: '', amount: 0 });
+    // ── 编辑（原生 <dialog>）───────────────────────────────
+    const handleStartEdit = useCallback((tx) => {
+        setEditingTx(tx);
+        setEditFormData({
+            date: tx.date || '',
+            cat2: tx.cat2 || '',
+            desc: tx.desc || '',
+            amount: tx.amount ?? 0,
+        });
     }, []);
 
-    // ── 行内编辑：保存（核心逻辑）─────────────────────────
-    const handleSaveEdit = useCallback(async (t) => {
-        const oldAmount = t.amount || 0;
-        const newAmount = parseFloat(editFormData.amount) || 0;
-        const amountDiff = newAmount - oldAmount;
+    const handleCloseEdit = useCallback(() => {
+        setEditingTx(null);
+        setEditFormData({ date: '', cat2: '', desc: '', amount: 0 });
+        setSaving(false);
+    }, []);
 
-        const newCat = data.cats.find(c => c.id === editFormData.cat2);
-        const newType = newCat?.type || t.type;
+    const handleEditChange = useCallback((patch) => {
+        setEditFormData(prev => ({ ...prev, ...patch }));
+    }, []);
 
-        if (amountDiff !== 0) {
-            if (newType === 'income') {
-                updateData(prev => ({
-                    ...prev,
-                    acc: prev.acc.map(a =>
-                        String(a.id) === String(t.accId) ? { ...a, bal: (a.bal || 0) + amountDiff } : a
-                    ),
-                }));
-            } else if (newType === 'expense') {
-                const targetId = t.accId === 'auto' ? data.acc[0]?.id : t.accId;
-                updateData(prev => ({
-                    ...prev,
-                    acc: prev.acc.map(a =>
-                        String(a.id) === String(targetId) ? { ...a, bal: (a.bal || 0) - amountDiff } : a
-                    ),
-                }));
-            } else if (newType === 'transfer') {
-                updateData(prev => ({
-                    ...prev,
-                    acc: prev.acc.map(a => {
-                        if (String(a.id) === String(t.accId)) return { ...a, bal: (a.bal || 0) - amountDiff };
-                        if (String(a.id) === String(t.toAccId)) return { ...a, bal: (a.bal || 0) + amountDiff };
-                        return a;
-                    }),
-                }));
-            }
+    const handleSaveEdit = useCallback(async () => {
+        if (!editingTx || saving) return;
+        const catId = editFormData.cat2;
+        const newCat = data.cats.find(c => c.id === catId);
+        if (!catId || (!newCat && !catId.startsWith('平账'))) {
+            showToast('请选择分类', 'error');
+            return;
+        }
+        const newAmount = parseFloat(editFormData.amount);
+        if (!Number.isFinite(newAmount)) {
+            showToast('金额格式不正确', 'error');
+            return;
         }
 
+        const newType = (() => {
+            if (editingTx.type === 'transfer' && catId === editingTx.cat2) return 'transfer';
+            if (catId === '平账收入' || catId === '平账支出') return 'adjust';
+            return newCat?.type || editingTx.type;
+        })();
         const catMap = getCatMap(data.cats);
         const updatedTx = {
-            ...t,
+            ...editingTx,
             type: newType,
-            date: editFormData.date ? editFormData.date.replace('T', ' ') : editFormData.date,
+            ...(catId === '平账收入' ? { diffDir: 'inc' } : {}),
+            ...(catId === '平账支出' ? { diffDir: 'exp' } : {}),
+            date: editFormData.date ? editFormData.date.replace('T', ' ') : editingTx.date,
             desc: editFormData.desc,
-            cat2: editFormData.cat2,
-            cat1: catMap[editFormData.cat2] || '其他',
+            cat2: catId,
+            cat1: catMap[catId] || '其他',
             amount: newAmount,
-            domain: getDomainForCat(data.cats, editFormData.cat2),
-            updatedAt: new Date().toISOString(),
+            domain: getDomainForCat(data.cats, catId),
         };
 
-        setData(prev => ({
-            ...prev,
-            txs: prev.txs.map(tx =>
-                String(tx.id) === String(t.id) ? updatedTx : tx
-            ),
-        }));
-
+        setSaving(true);
         try {
-            await setDoc(doc(db, 'transactions', String(t.id)), sanitizeForFirestore(updatedTx), { merge: true });
-        } catch (e) {
-            console.error('edit save failed', e);
+            await updateTxWithAccount(editingTx, updatedTx);
+            showToast('修改成功');
+            handleCloseEdit();
+        } catch {
+            // 失败提示由数据层负责；保留弹窗，方便用户重试
+        } finally {
+            setSaving(false);
         }
+    }, [editingTx, editFormData, data.cats, saving, updateTxWithAccount, showToast, handleCloseEdit]);
 
-        setEditingTxId(null);
-        setEditFormData({ date: '', cat2: '', desc: '', amount: 0 });
-        showToast('修改成功');
-    }, [editFormData, data, setData, updateData, showToast]);
+    const handleDelete = useCallback(async (tx) => {
+        if (!tx) return;
+        if (!window.confirm('确定删除该交易？')) return;
+        setSaving(true);
+        try {
+            await delTx(tx);
+            showToast('交易已删除');
+            handleCloseEdit();
+        } catch {
+            // 数据层已提示
+        } finally {
+            setSaving(false);
+        }
+    }, [delTx, showToast, handleCloseEdit]);
 
     // ── 复制：TSV（Excel 直接按列粘贴）+ 表头 ────────────────
-    const executeCopy = useCallback(async () => {
+    const executeCopy = useCallback(async (requireSelection = false) => {
+        if (requireSelection && selectedTxIds.size === 0) {
+            showToast('请先选择要复制的流水', 'error');
+            return;
+        }
         const targets = selectedTxIds.size > 0
-            ? filteredTxs.filter(t => selectedTxIds.has(t.id))
-            : filteredTxs;
+            ? viewTxs.filter(t => selectedTxIds.has(t.id))
+            : viewTxs;
         if (targets.length === 0) {
             showToast('没有可复制的内容');
             return;
@@ -957,9 +969,9 @@ const Details = memo(function Details({ initialFilter }) {
         } catch {
             showToast('复制失败，请手动复制');
         }
-    }, [filteredTxs, selectedCols, selectedTxIds, showToast, catNameById, data.cats]);
+    }, [viewTxs, selectedCols, selectedTxIds, showToast, catNameById, data.cats]);
 
-    // ── 选择回调：空集 = 未选；复制时未选则复制当前筛选全部 ──
+    // ── 选择回调 ─────────────────────────────────────────
     const handleToggleRow = useCallback((txId) => {
         setSelectedTxIds(prev => {
             const next = new Set(prev);
@@ -971,11 +983,11 @@ const Details = memo(function Details({ initialFilter }) {
 
     const handleSelectAllToggle = useCallback(() => {
         setSelectedTxIds(prev => (
-            prev.size === filteredTxs.length
+            prev.size === matchedTxs.length
                 ? new Set()
-                : new Set(filteredTxs.map(t => t.id))
+                : new Set(matchedTxs.map(t => t.id))
         ));
-    }, [filteredTxs]);
+    }, [matchedTxs]);
 
     const handleToggleCol = useCallback((key) => {
         setSelectedCols(prev => {
@@ -990,13 +1002,19 @@ const Details = memo(function Details({ initialFilter }) {
         setSelectedTxIds(new Set());
     }, []);
 
-    // 全选 / 半选状态：半选时表头复选框显示 indeterminate
-    const isAllSelected = filteredTxs.length > 0 && selectedTxIds.size === filteredTxs.length;
-    const isSomeSelected = selectedTxIds.size > 0 && !isAllSelected;
-    const selectedCount = filteredTxs.reduce((n, t) => n + (selectedTxIds.has(t.id) ? 1 : 0), 0);
-    useEffect(() => {
-        if (selectAllRef.current) selectAllRef.current.indeterminate = isSomeSelected;
-    }, [isSomeSelected]);
+    const toggleSelectionMode = useCallback(() => {
+        if (selectionMode) setSelectedTxIds(new Set());
+        setSelectionMode(v => !v);
+    }, [selectionMode]);
+
+    const selectedCount = matchedTxs.reduce((n, t) => n + (selectedTxIds.has(t.id) ? 1 : 0), 0);
+    const selectedTotal = matchedTxs.reduce((sum, t) => {
+        if (!selectedTxIds.has(t.id)) return sum;
+        const amt = Number(t.amount) || 0;
+        if (t.type === 'income') return sum + amt;
+        if (t.type === 'expense') return sum - amt;
+        return sum;
+    }, 0);
 
     // 筛选条件变化后，旧选择可能已经不可见：清空，避免“已选数量”与列表不一致
     useEffect(() => {
@@ -1029,9 +1047,14 @@ const Details = memo(function Details({ initialFilter }) {
         setColFilters(prev => ({ ...prev, amountMin: f.amountMin || '', amountMax: f.amountMax || '' }));
     }, []);
 
+    const resetKey = useMemo(
+        () => `${viewMode}|${filterKey}|${JSON.stringify(colFilters)}|${amountSortDir || ''}|${sortDesc}`,
+        [viewMode, filterKey, colFilters, amountSortDir, sortDesc]
+    );
+
     return (
         <div className="details-page">
-            <div id="details" className="card virt-table-card">
+            <div id="details" className="card details-card">
                 <div className="details-toolbar">
                     <div className="details-toolbar-top">
                         <div className="title" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -1039,6 +1062,24 @@ const Details = memo(function Details({ initialFilter }) {
                             <span className="details-count">共 {totalMatched} 笔</span>
                         </div>
                         <div className="details-tools">
+                            <div className="view-switch" role="group" aria-label="切换明细视图">
+                                <button
+                                    type="button"
+                                    className={`view-switch-btn${viewMode === 'flow' ? ' active' : ''}`}
+                                    onClick={() => setViewMode('flow')}
+                                    aria-pressed={viewMode === 'flow'}
+                                >
+                                    <i className="ri-list-check" aria-hidden="true" />流水
+                                </button>
+                                <button
+                                    type="button"
+                                    className={`view-switch-btn${viewMode === 'statement' ? ' active' : ''}`}
+                                    onClick={() => setViewMode('statement')}
+                                    aria-pressed={viewMode === 'statement'}
+                                >
+                                    <i className="ri-file-list-3-line" aria-hidden="true" />对账单
+                                </button>
+                            </div>
                             <div className="search-field">
                                 <i className="ri-search-line" aria-hidden="true" />
                                 <input
@@ -1067,6 +1108,15 @@ const Details = memo(function Details({ initialFilter }) {
                                 <i className="ri-file-copy-line" style={{ marginRight: 4 }} />
                                 复制
                             </button>
+                            <button
+                                type="button"
+                                className={`btn btn-sm ${selectionMode ? 'btn-primary' : 'btn-outline'}`}
+                                onClick={toggleSelectionMode}
+                                aria-pressed={selectionMode}
+                            >
+                                <i className="ri-checkbox-multiple-line" style={{ marginRight: 4 }} />
+                                {selectionMode ? '退出选择' : '选择'}
+                            </button>
                         </div>
                     </div>
 
@@ -1081,18 +1131,89 @@ const Details = memo(function Details({ initialFilter }) {
                                 {v.label}
                             </button>
                         ))}
-                        {selectedCount > 0 && (
+                        {viewMode === 'flow' ? (
                             <>
                                 <span className="chip-sep" />
-                                <span className="details-sel-count">已选 {selectedCount} 笔</span>
-                                <button type="button" className="chip chip-ghost" onClick={handleClearSelection}>清除选择</button>
+                                <button
+                                    type="button"
+                                    className="chip chip-sort"
+                                    onClick={cycleSort}
+                                    title="切换排序：时间 / 金额"
+                                >
+                                    <i className="ri-sort-asc" aria-hidden="true" />
+                                    {sortLabel}
+                                </button>
+                                {!amountSortDir && flowDayKeys.length > 1 && (
+                                    <button type="button" className="chip chip-ghost" onClick={toggleCollapseAll}>
+                                        {allDaysCollapsed ? '展开全部日期' : '收起全部日期'}
+                                    </button>
+                                )}
                             </>
+                        ) : (
+                            <span className="details-hint">
+                                按时间正序 · 累计净额为筛选区间内净额，转账 / 平账不计入
+                            </span>
+                        )}
+                    </div>
+
+                    <div className="chip-row details-filterbar">
+                        <span className="chip-row-label">筛选</span>
+                        <FilterTrigger
+                            label="日期"
+                            filterType="date"
+                            filterState={{ dateMonth: colFilters.dateMonth, dateDay: colFilters.dateDay }}
+                            filterOptions={{ months: filterOptions.months }}
+                            onApply={handleDateFilterApply}
+                            isFiltered={hasDateFilter}
+                        />
+                        <FilterTrigger
+                            label="类型"
+                            filterType="multi"
+                            filterState={{ value: colFilters.type }}
+                            filterOptions={typeFilterOptions}
+                            onApply={handleTypeFilterApply}
+                            isFiltered={hasTypeFilter}
+                        />
+                        <FilterTrigger
+                            label="一级"
+                            filterType="multi"
+                            filterState={{ value: colFilters.cat1 }}
+                            filterOptions={filterOptions.cat1s}
+                            onApply={handleCat1FilterApply}
+                            isFiltered={hasCat1Filter}
+                        />
+                        <FilterTrigger
+                            label="二级"
+                            filterType="multi"
+                            filterState={{ value: colFilters.cat2 }}
+                            filterOptions={filterOptions.cat2s}
+                            onApply={handleCat2FilterApply}
+                            isFiltered={hasCat2Filter}
+                        />
+                        <FilterTrigger
+                            label="说明"
+                            filterType="text"
+                            filterState={{ value: colFilters.desc }}
+                            onApply={handleDescFilterApply}
+                            isFiltered={hasDescFilter}
+                        />
+                        <FilterTrigger
+                            label="金额"
+                            filterType="amount"
+                            filterState={{ amountMin: colFilters.amountMin, amountMax: colFilters.amountMax }}
+                            onApply={handleAmountFilterApply}
+                            isFiltered={hasAmountFilter}
+                        />
+                        {hasAnyFilter && (
+                            <button type="button" className="chip chip-clear" onClick={clearAllFilters}>
+                                清空全部
+                            </button>
                         )}
                     </div>
 
                     {filterChips.length > 0 && (
                         <div className="chip-row details-filters">
-                            <span className="chip-row-label">筛选</span>
+                            <span className="chip-row-label">条件</span>
                             {filterChips.map(c => (
                                 <span key={c.key} className="chip chip-filter">
                                     {c.label}
@@ -1101,7 +1222,6 @@ const Details = memo(function Details({ initialFilter }) {
                                     </button>
                                 </span>
                             ))}
-                            <button type="button" className="chip chip-clear" onClick={clearAllFilters}>清空全部</button>
                         </div>
                     )}
 
@@ -1154,244 +1274,88 @@ const Details = memo(function Details({ initialFilter }) {
 
 
 
-                {/* 虚拟滚动表格 */}
-                <div className="virt-table-container">
-                    {/* 表头（固定不滚动） */}
-                    <div className="virt-thead">
-                        <div className="virt-th virt-th-checkbox">
-                            <input
-                                ref={selectAllRef}
-                                type="checkbox"
-                                checked={isAllSelected}
-                                onChange={handleSelectAllToggle}
-                                title="全选/取消全选"
-                                style={{ accentColor: 'var(--primary)', cursor: 'pointer' }}
-                            />
+                {totalMatched === 0 ? (
+                    <div className="details-empty">
+                        <div className="details-empty-title">
+                            {hasAnyFilter ? '没有匹配的记录' : '还没有任何流水'}
                         </div>
-                        <FilterableTh
-                            className="virt-th-date"
-                            label="日期"
-                            sortable={true}
-                            sortDir={amountSortDir ? null : sortDesc}
-                            onSort={() => { setSortDesc(v => !v); setAmountSortDir(null); }}
-                            filterType="date"
-                            filterState={{ dateMonth: colFilters.dateMonth, dateDay: colFilters.dateDay }}
-                            filterOptions={{ months: filterOptions.months }}
-                            onFilterApply={handleDateFilterApply}
-                            isFiltered={hasDateFilter}
-                        />
-                        <FilterableTh
-                            className="virt-th-type"
-                            label="类型"
-                            filterType="multi"
-                            filterState={{ value: colFilters.type }}
-                            filterOptions={typeFilterOptions}
-                            onFilterApply={handleTypeFilterApply}
-                            isFiltered={hasTypeFilter}
-                        />
-                        <FilterableTh
-                            className="virt-th-cat1"
-                            label="一级"
-                            filterType="multi"
-                            filterState={{ value: colFilters.cat1 }}
-                            filterOptions={filterOptions.cat1s}
-                            onFilterApply={handleCat1FilterApply}
-                            isFiltered={hasCat1Filter}
-                        />
-                        <FilterableTh
-                            className="virt-th-cat2"
-                            label="二级"
-                            filterType="multi"
-                            filterState={{ value: colFilters.cat2 }}
-                            filterOptions={filterOptions.cat2s}
-                            onFilterApply={handleCat2FilterApply}
-                            isFiltered={hasCat2Filter}
-                        />
-                        <FilterableTh
-                            className="virt-th-desc"
-                            label="说明"
-                            filterType="text"
-                            filterState={{ value: colFilters.desc }}
-                            onFilterApply={handleDescFilterApply}
-                            isFiltered={hasDescFilter}
-                        />
-                        <FilterableTh
-                            className="virt-th-amount"
-                            label="金额"
-                            sortable={true}
-                            sortDir={amountSortDir === 'desc' ? true : amountSortDir === 'asc' ? false : null}
-                            onSort={() => { setAmountSortDir(d => d === null ? 'desc' : d === 'desc' ? 'asc' : null); setSortDesc(true); }}
-                            filterType="amount"
-                            filterState={{ amountMin: colFilters.amountMin, amountMax: colFilters.amountMax }}
-                            onFilterApply={handleAmountFilterApply}
-                            isFiltered={hasAmountFilter}
-                        />
-                        <div className="virt-th virt-th-actions" />
-                    </div>
-
-                    {/* 虚拟滚动区域 */}
-                    <div ref={scrollRef} className="virt-tbody">
-                        {filteredTxs.length === 0 ? (
-                            <div className="virt-empty">
-                                <div className="virt-empty-title">
-                                    {hasAnyFilter ? '没有匹配的记录' : '还没有任何流水'}
-                                </div>
-                                {hasAnyFilter ? (
-                                    <button type="button" className="btn btn-outline btn-sm" onClick={clearAllFilters}>
-                                        清空筛选，查看全部
-                                    </button>
-                                ) : (
-                                    <div>点右下角的「记一笔」开始记录</div>
-                                )}
-                            </div>
+                        {hasAnyFilter ? (
+                            <button type="button" className="btn btn-outline btn-sm" onClick={clearAllFilters}>
+                                清空筛选，查看全部
+                            </button>
                         ) : (
-                            <div
-                                className="virt-scroll-space"
-                                style={{ height: `${rowVirtualizer.getTotalSize()}px` }}
-                            >
-                                {rowVirtualizer.getVirtualItems().map(virtualItem => {
-                                    const t = filteredTxs[virtualItem.index];
-                                    return (
-                                        <div
-                                            key={virtualItem.key}
-                                            data-index={virtualItem.index}
-                                            ref={rowVirtualizer.measureElement}
-                                            className="virt-row"
-                                            style={{ transform: `translateY(${virtualItem.start}px)` }}
-                                        >
-                                            <div className="virt-td virt-td-checkbox">
-                                                <input
-                                                    type="checkbox"
-                                                    checked={selectedTxIds.has(t.id)}
-                                                    onChange={() => handleToggleRow(t.id)}
-                                                    title="选择/取消选择此条记录"
-                                                />
-                                            </div>
-                                            <TxRow
-                                                tx={t}
-                                                colorMap={colorMap}
-                                                cats={data.cats}
-                                                catById={catById}
-                                                editingTxId={editingTxId}
-                                                editFormData={editFormData}
-                                                setEditFormData={setEditFormData}
-                                                onStartEdit={handleStartEdit}
-                                                onSaveEdit={handleSaveEdit}
-                                                onCancelEdit={handleCancelEdit}
-                                                onDelete={() => handleDelete(t)}
-                                            />
-                                        </div>
-                                    );
-                                })}
-                            </div>
+                            <div className="details-empty-hint">点右下角的「记一笔」开始记录</div>
                         )}
                     </div>
-                </div>
+                ) : viewMode === 'flow' ? (
+                    <DetailsFlow
+                        items={flowItems}
+                        catById={catById}
+                        collapsedDays={collapsedDays}
+                        onToggleDay={handleToggleDay}
+                        selectionMode={selectionMode}
+                        selectedIds={selectedTxIds}
+                        onToggleSelect={handleToggleRow}
+                        onEdit={handleStartEdit}
+                        resetKey={resetKey}
+                    />
+                ) : (
+                    <DetailsStatement
+                        months={statement.months}
+                        catById={catById}
+                        selectionMode={selectionMode}
+                        selectedIds={selectedTxIds}
+                        onToggleSelect={handleToggleRow}
+                        onEdit={handleStartEdit}
+                        resetKey={resetKey}
+                    />
+                )}
+
+                {selectionMode && (
+                    <div className="details-actionbar" role="region" aria-label="批量操作">
+                        <div className="details-actionbar-info">
+                            <span>已选 <b>{selectedCount}</b> 笔</span>
+                            <span className="details-actionbar-total">收支合计 {fmtSignedMoney(selectedTotal)}</span>
+                        </div>
+                        <div className="details-actionbar-actions">
+                            <button type="button" className="btn btn-outline btn-sm" onClick={handleSelectAllToggle}>
+                                {selectedCount === totalMatched && totalMatched > 0 ? '取消全选' : '全选当前'}
+                            </button>
+                            <button
+                                type="button"
+                                className="btn btn-outline btn-sm"
+                                onClick={handleClearSelection}
+                                disabled={selectedCount === 0}
+                            >
+                                清除选择
+                            </button>
+                            <button
+                                type="button"
+                                className="btn btn-primary btn-sm"
+                                onClick={() => executeCopy(true)}
+                                disabled={selectedCount === 0}
+                            >
+                                <i className="ri-file-copy-line" style={{ marginRight: 4 }} />
+                                复制选中
+                            </button>
+                        </div>
+                    </div>
+                )}
+
             </div>
+
+            <TxEditDialog
+                tx={editingTx}
+                formData={editFormData}
+                onChange={handleEditChange}
+                onSave={handleSaveEdit}
+                onClose={handleCloseEdit}
+                onDelete={() => handleDelete(editingTx)}
+                cats={data.cats}
+                saving={saving}
+            />
         </div>
     );
 });
 
 export default Details;
-
-// ── 单行组件（支持行内编辑）+ React.memo ──────────────────
-const TxRow = memo(function TxRow({ tx: t, colorMap, cats, catById, editingTxId, editFormData, setEditFormData, onStartEdit, onSaveEdit, onCancelEdit, onDelete }) {
-    const c = colorMap[t.cat1] || '#ccc';
-    const isEditing = editingTxId === t.id;
-    const cat = catById?.get(t.cat2);
-
-    let typeLabel = '支出', typeColor = 'var(--c-survive)', amtPrefix = '-';
-    if (t.type === 'income') { typeLabel = '收入'; typeColor = 'var(--c-income)'; amtPrefix = '+'; }
-    else if (t.type === 'transfer') { typeLabel = '转账'; typeColor = '#718096'; amtPrefix = ''; }
-    else if (t.type === 'adjust') {
-        typeLabel = '平账'; typeColor = '#A0AEC0';
-        const isInc = t.diffDir === 'inc' || t.cat2 === '平账收入';
-        amtPrefix = isInc ? '+' : '-';
-    }
-
-    const catOptsHtml = t.type === 'income'
-        ? getIncomeOpts(cats)
-        : getExpenseOpts(cats);
-
-    return (
-        <>
-            {/* 桌面端：Grid 布局行 */}
-            <div className="virt-td virt-td-date" data-label="日期">
-                {isEditing ? (
-                    <input
-                        type="datetime-local"
-                        className="edit-naked-input"
-                        style={{ width: '100%', minWidth: 0 }}
-                        value={editFormData.date ? editFormData.date.replace(' ', 'T').slice(0, 16) : ''}
-                        onChange={e => setEditFormData(f => ({ ...f, date: e.target.value }))}
-                    />
-                ) : <span>{t.date}</span>}
-            </div>
-            <div className="virt-td virt-td-type" data-label="类型">
-                <span style={{ color: typeColor, fontWeight: 700 }}>{typeLabel}</span>
-            </div>
-            <div className="virt-td virt-td-cat1" data-label="一级">
-                <span className="tag" style={{ background: `${c}22`, color: c }}>{t.cat1 || '-'}</span>
-            </div>
-            <div className="virt-td virt-td-cat2" data-label="二级">
-                {isEditing ? (
-                    <select
-                        className="edit-naked-select"
-                        style={{ width: '100%', minWidth: 0 }}
-                        value={editFormData.cat2}
-                        onChange={e => setEditFormData(f => ({ ...f, cat2: e.target.value }))}
-                        dangerouslySetInnerHTML={{ __html: '<option value="">(选择分类)</option>' + catOptsHtml }}
-                    />
-                ) : (
-                    <span className="cat-cell">
-                        {cat?.icon && (
-                            <span className="cat-ico" style={{ background: `${cat.color}22`, color: cat.color }}>{cat.icon}</span>
-                        )}
-                        <span>{getCatName(cats, t.cat2)}</span>
-                    </span>
-                )}
-            </div>
-            <div className="virt-td virt-td-desc" data-label="说明" style={{ color: '#2D3748', fontWeight: 500 }}>
-                {isEditing ? (
-                    <input
-                        type="text"
-                        className="edit-naked-input"
-                        style={{ width: '100%', minWidth: 80 }}
-                        value={editFormData.desc}
-                        onChange={e => setEditFormData(f => ({ ...f, desc: e.target.value }))}
-                    />
-                ) : <span>{(t.desc || '')}</span>}
-            </div>
-            <div className="virt-td virt-td-amount" data-label="金额" style={{ textAlign: 'right', fontWeight: 'bold', color: typeColor }}>
-                {isEditing ? (
-                    <input
-                        type="number"
-                        className="edit-naked-input"
-                        style={{ width: '100%', minWidth: 0, textAlign: 'right' }}
-                        value={editFormData.amount}
-                        onChange={e => setEditFormData(f => ({ ...f, amount: parseFloat(e.target.value) || 0 }))}
-                    />
-                ) : (
-                    <span>{amtPrefix} {fmtNum(t.amount)}</span>
-                )}
-            </div>
-            <div className="virt-td virt-td-actions" data-label="操作" style={{ whiteSpace: 'nowrap', display: 'flex', gap: 8, alignItems: 'center', justifyContent: 'flex-end' }}>
-                {isEditing ? (
-                    <>
-                        <button onClick={() => onSaveEdit(t)} title="保存"
-                            style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '0 4px', fontSize: 16, lineHeight: 1 }}>✅</button>
-                        <button onClick={onCancelEdit} title="取消"
-                            style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '0 4px', fontSize: 16, lineHeight: 1 }}>❌</button>
-                    </>
-                ) : (
-                    <>
-                        <button onClick={() => onStartEdit(t)} title="编辑"
-                            style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '0 4px', fontSize: 16, lineHeight: 1 }}>✏️</button>
-                        <button onClick={onDelete} title="删除"
-                            style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '0 4px', fontSize: 16, lineHeight: 1 }}>🗑️</button>
-                    </>
-                )}
-            </div>
-        </>
-    );
-});

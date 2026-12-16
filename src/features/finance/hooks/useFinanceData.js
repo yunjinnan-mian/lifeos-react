@@ -9,12 +9,12 @@ import { db } from '../../../lib/firebase';
 import {
     collection, doc,
     getDoc, getDocs,
-    setDoc, deleteDoc,
+    setDoc,
     writeBatch,
 } from 'firebase/firestore';
 import { INITIAL_DATA, DEFAULT_CATS } from '../utils/constants';
 import { getDomainForCat } from '../utils/catMap';
-import { normalizeAccounts, getTypeAccount } from '../utils/accounts';
+import { normalizeAccounts, getTypeAccount, applyTxImpact } from '../utils/accounts';
 
 // ── 数据迁移（旧格式兼容）────────────────────────────────────
 function migrateOldData(loadedData) {
@@ -347,18 +347,97 @@ export function useFinanceData(showToast) {
     }, [showToast]);
 
     // ── delTx ─────────────────────────────────────────────
-    const delTx = useCallback(async (txId) => {
-        const id = String(txId);
-        setData(prev => ({
-            ...prev,
-            txs: prev.txs.filter(t => String(t.id) !== id),
-        }));
+    // 删除交易与回滚账户余额放进同一个 batch：之前只删交易、
+    // 余额只在本地 setState（不落库），刷新后余额会“复活”。
+    const delTx = useCallback(async (txOrId) => {
+        const snapshot = dataRef.current;
+        const asObject = txOrId && typeof txOrId === 'object';
+        const id = String(asObject ? txOrId.id : txOrId);
+        const tx = asObject
+            ? txOrId
+            : snapshot.txs.find(t => String(t.id) === id);
+        const nextAcc = tx ? applyTxImpact(snapshot.acc, tx, -1) : snapshot.acc;
+        const now = new Date().toISOString();
+
+        const batch = writeBatch(db);
+        batch.delete(doc(db, 'transactions', id));
+        if (tx) {
+            batch.set(doc(db, 'config', 'finance_config'), {
+                acc: nextAcc,
+                updatedAt: now,
+            }, { merge: true });
+        }
+
         try {
-            await deleteDoc(doc(db, 'transactions', id));
+            await batch.commit();
         } catch (e) {
             console.error('TX 删除失败', e);
             showToast('云端删除失败: ' + e.message, 'error');
+            throw e;
         }
+
+        setData(prev => ({
+            ...prev,
+            acc: nextAcc,
+            txs: prev.txs.filter(t => String(t.id) !== id),
+        }));
+    }, [showToast]);
+
+    // ── updateTxWithAccount：编辑交易 + 修正两个账户桶 ────────
+    // 先回滚旧交易对账户的影响，再应用新交易；这样改金额、
+    // 改收支类型（支出 ↔ 收入）时余额都能正确迁移，并与交易
+    // 文档一起原子写入 Firestore。
+    const updateTxWithAccount = useCallback(async (prevTx, nextTx) => {
+        const snapshot = dataRef.current;
+        const cats = snapshot.cats || [];
+        const prev = snapshot.txs.find(t => String(t.id) === String(prevTx?.id)) || prevTx;
+        const id = String(nextTx?.id ?? prev?.id);
+        const now = new Date().toISOString();
+
+        const normalized = {
+            ...nextTx,
+            id,
+            createdAt: prev?.createdAt || nextTx?.createdAt || now,
+            updatedAt: now,
+            domain: getDomainForCat(cats, nextTx?.cat2),
+        };
+
+        // 两个桶账户：收入/支出按类型落到对应账户；平账按方向落桶
+        if (normalized.type === 'income' || normalized.type === 'expense') {
+            const target = getTypeAccount(snapshot.acc, normalized.type);
+            if (target) normalized.accId = target.id;
+        } else if (normalized.type === 'adjust') {
+            const isInc = normalized.diffDir === 'inc' || normalized.cat2 === '平账收入';
+            const target = getTypeAccount(snapshot.acc, isInc ? 'income' : 'expense');
+            if (target) normalized.accId = target.id;
+        }
+
+        const txObj = sanitizeForFirestore(normalized);
+        let nextAcc = snapshot.acc;
+        if (prev) nextAcc = applyTxImpact(nextAcc, prev, -1);
+        nextAcc = applyTxImpact(nextAcc, txObj, 1);
+
+        const batch = writeBatch(db);
+        batch.set(doc(db, 'transactions', id), txObj);
+        batch.set(doc(db, 'config', 'finance_config'), {
+            acc: nextAcc,
+            updatedAt: now,
+        }, { merge: true });
+
+        try {
+            await batch.commit();
+        } catch (e) {
+            console.error('TX 更新失败', e);
+            showToast('云端更新失败: ' + e.message, 'error');
+            throw e;
+        }
+
+        setData(state => ({
+            ...state,
+            acc: nextAcc,
+            txs: state.txs.map(t => (String(t.id) === id ? txObj : t)),
+        }));
+        return txObj;
     }, [showToast]);
 
     // ── updateAcc：更新账户余额 ────────────────────────────
@@ -427,6 +506,7 @@ export function useFinanceData(showToast) {
         addTxWithAccount,
         addTxBatch,
         delTx,
+        updateTxWithAccount,
         updateAcc,
         updateHistory,
         checkSubs,
@@ -442,6 +522,7 @@ export function useFinanceData(showToast) {
         addTxWithAccount,
         addTxBatch,
         delTx,
+        updateTxWithAccount,
         updateAcc,
         updateHistory,
         checkSubs,
