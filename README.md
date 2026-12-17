@@ -155,7 +155,10 @@ lifeos-react
 ### 数据契约（跨模块，改前先看 `db.js` / `constants.js`）
 
 - Firestore `notes`（受 Firebase 宪法约束，不新建集合）：`domain = 'explore'`，
-  `type = 'gemini_echo_session'`（会话元数据）/ `'gemini_echo_group'`（分组）。
+  `type = 'gemini_echo_session'`（会话元数据）/ `'gemini_echo_group'`（分组 / 文件夹）。
+- 分组文档用 `kind` 区分层级：`kind = 'group'`（装会话）或 `'folder'`（装分组）；
+  `parentId` 指向所属文件夹（`null` 表示最外层）。层级最多两层：文件夹 → 分组 → 会话。
+  旧文档没有这两个字段时按「最外层的普通分组」处理（`db.loadGroups` 会补齐）。
 - Storage：`sessions/{sessionId}.json`（正文，已剥离 base64）、`attachments/{sessionId}_{imgId}.webp`（图片）。
 - 正文懒加载：列表只拉元数据，打开会话时才用 `getBytes` 取 turns JSON。
 - 衣橱「搭配笔记」订阅必须继续过滤 `domain === 'explore' && type.startsWith('gemini_echo')`

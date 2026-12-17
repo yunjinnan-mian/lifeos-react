@@ -125,7 +125,16 @@ export const EchoDB = {
 
     loadGroups: async () => {
         const snap = await getDocs(groupsQuery());
-        const groups = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        const groups = snap.docs.map((d) => {
+            const data = d.data();
+            return {
+                id: d.id,
+                ...data,
+                // 旧文档没有 kind/parentId：按普通分组、最外层处理
+                kind: data.kind === ECHO_KINDS.folder ? ECHO_KINDS.folder : ECHO_KINDS.group,
+                parentId: data.parentId ?? null,
+            };
+        });
         groups.sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
         return groups;
     },
@@ -152,6 +161,8 @@ export const EchoDB = {
                 domain: ECHO_DOMAIN,
                 type: ECHO_TYPES.group,
                 name: group.name,
+                kind: group.kind === ECHO_KINDS.folder ? ECHO_KINDS.folder : ECHO_KINDS.group,
+                parentId: group.parentId ?? null,
                 sortOrder: group.sortOrder ?? 0,
                 collapsed: group.collapsed ?? false,
                 updatedAt: new Date().toISOString(),

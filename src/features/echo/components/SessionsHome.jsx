@@ -38,7 +38,16 @@ function SessionsHome({
     };
 
     const groupsSorted = [...groups].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
-    const buckets = new Map(groupsSorted.map((g) => [g.id, []]));
+    const kindOf = (group) => (group?.kind === 'folder' ? 'folder' : 'group');
+    const folders = groupsSorted.filter((g) => kindOf(g) === 'folder');
+    const topGroups = groupsSorted.filter((g) => kindOf(g) === 'group' && !g.parentId);
+    const groupsInFolder = (folderId) => groupsSorted.filter(
+        (g) => kindOf(g) === 'group' && g.parentId === folderId
+    );
+
+    const buckets = new Map(
+        groupsSorted.filter((g) => kindOf(g) === 'group').map((g) => [g.id, []])
+    );
     const ungrouped = [];
 
     sessions.forEach((s) => {
@@ -145,7 +154,33 @@ function SessionsHome({
                 </div>
             </div>
 
-            {groupsSorted.map((group) =>
+            {folders.map((folder) => {
+                const children = groupsInFolder(folder.id);
+                const sessionCount = children.reduce(
+                    (sum, g) => sum + (buckets.get(g.id)?.length || 0),
+                    0
+                );
+                return (
+                    <section
+                        key={folder.id}
+                        className="sessions-home-folder"
+                        style={{ '--sessions-group-color': colorVarFor(folder.id) }}
+                    >
+                        <h4 className="sessions-home-folder-name">
+                            <svg viewBox="0 0 24 24" className="sessions-home-folder-icon"><path d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z" /></svg>
+                            <span className="sessions-home-folder-text">{folder.name}</span>
+                            <span className="sessions-home-count">{children.length} 组 · {sessionCount} 个会话</span>
+                        </h4>
+                        <div className="sessions-home-folder-body">
+                            {children.length > 0
+                                ? children.map((g) => renderGroup(g.id, g.name, buckets.get(g.id) || [], colorVarFor(g.id)))
+                                : <div className="sessions-home-empty">（空文件夹）</div>}
+                        </div>
+                    </section>
+                );
+            })}
+
+            {topGroups.map((group) =>
                 renderGroup(group.id, group.name, buckets.get(group.id) || [], colorVarFor(group.id))
             )}
 

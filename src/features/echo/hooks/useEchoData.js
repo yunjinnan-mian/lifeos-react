@@ -220,10 +220,11 @@ export function useEchoData() {
         persistOrder(next);
     }, [commitSessions, persistOrder]);
 
-    /** 批量写回分组排序 */
+    /** 批量写回分组 / 文件夹（排序、父子关系一起落库） */
     const persistGroupsOrder = useCallback((list) => {
+        if (!list || list.length === 0) return;
         setSyncState('loading', '同步中…');
-        Promise.all(list.map((g) => EchoDB.saveGroup({ ...g, sortOrder: g.sortOrder })))
+        Promise.all(list.map((g) => EchoDB.saveGroup(g)))
             .then(() => { if (aliveRef.current) setSyncState('ok', '已同步'); })
             .catch((err) => {
                 console.error('[Echo] 分组排序同步失败:', err);
@@ -231,36 +232,137 @@ export function useEchoData() {
             });
     }, [setSyncState]);
 
-    /** 拖拽调整分组顺序（侧栏使用） */
-    const moveGroup = useCallback((dragId, targetId, insertAfter) => {
-        if (!dragId || !targetId || dragId === targetId) return;
-        const list = [...groupsRef.current].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
-        const from = list.findIndex((g) => g.id === dragId);
-        if (from < 0) return;
-        const [moved] = list.splice(from, 1);
-        const to = list.findIndex((g) => g.id === targetId);
-        if (to < 0) return;
-        list.splice(insertAfter ? to + 1 : to, 0, moved);
-        const next = list.map((g, i) => ({ ...g, sortOrder: i }));
-        commitGroups(next);
-        persistGroupsOrder(next);
-    }, [commitGroups, persistGroupsOrder]);
+    /** 同层同类型（group / folder）的兄弟节点，按 sortOrder 排序 */
+    const groupSiblings = useCallback((list, parentId, kind) => (
+        list
+            .filter((g) => (g.kind ?? 'group') === kind && (g.parentId ?? null) === (parentId ?? null))
+            .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
+    ), []);
 
+    /** 同层同类型的下一个 sortOrder */
+    const nextSortOrder = useCallback((list, parentId, kind) => (
+        groupSiblings(list, parentId, kind).reduce((max, g) => Math.max(max, g.sortOrder ?? 0), -1) + 1
+    ), [groupSiblings]);
 
-    // ── 分组 CRUD ────────────────────────────────────────────────
-    const createGroup = useCallback((name) => {
-        const groupName = (name || '').trim();
-        if (!groupName) return null;
-        const group = { id: generateId(), name: groupName, sortOrder: groupsRef.current.length, collapsed: false };
-        commitGroups([...groupsRef.current, group]);
-        EchoDB.saveGroup(group)
+    const persistOneGroup = useCallback((nextGroup, errorLabel) => {
+        setSyncState('loading', '同步中…');
+        EchoDB.saveGroup(nextGroup)
             .then(() => { if (aliveRef.current) setSyncState('ok', '已同步'); })
             .catch((err) => {
-                console.error('[Echo] 保存分组失败:', err);
+                console.error(`[Echo] ${errorLabel}:`, err);
                 if (aliveRef.current) setSyncState('error', '同步失败');
             });
+    }, [setSyncState]);
+
+    /** 拖拽分组排序：拖到另一个分组上时，同时归入它所在的文件夹 */
+    const moveGroup = useCallback((dragId, targetId, insertAfter) => {
+        if (!dragId || !targetId || dragId === targetId) return;
+        const list = groupsRef.current;
+        const drag = list.find((g) => g.id === dragId);
+        const target = list.find((g) => g.id === targetId);
+        if (!drag || !target) return;
+        if ((drag.kind ?? 'group') !== 'group' || (target.kind ?? 'group') !== 'group') return;
+
+        const parentId = target.parentId ?? null;
+        const siblings = groupSiblings(list, parentId, 'group').filter((g) => g.id !== dragId);
+        const targetIdx = siblings.findIndex((g) => g.id === targetId);
+        if (targetIdx < 0) return;
+
+        siblings.splice(insertAfter ? targetIdx + 1 : targetIdx, 0, drag);
+        const ordered = siblings.map((g, i) => ({ ...g, sortOrder: i, parentId }));
+        const orderMap = new Map(ordered.map((g) => [g.id, g.sortOrder]));
+        commitGroups(list.map((g) => (
+            orderMap.has(g.id) ? { ...g, sortOrder: orderMap.get(g.id), parentId } : g
+        )));
+        persistGroupsOrder(ordered);
+    }, [commitGroups, groupSiblings, persistGroupsOrder]);
+
+    /** 拖拽文件夹排序（文件夹只在最外层互相排序） */
+    const moveFolder = useCallback((dragId, targetId, insertAfter) => {
+        if (!dragId || !targetId || dragId === targetId) return;
+        const list = groupsRef.current;
+        const drag = list.find((g) => g.id === dragId);
+        const target = list.find((g) => g.id === targetId);
+        if (!drag || !target) return;
+        if ((drag.kind ?? 'group') !== 'folder' || (target.kind ?? 'group') !== 'folder') return;
+
+        const siblings = groupSiblings(list, null, 'folder').filter((g) => g.id !== dragId);
+        const targetIdx = siblings.findIndex((g) => g.id === targetId);
+        if (targetIdx < 0) return;
+
+        siblings.splice(insertAfter ? targetIdx + 1 : targetIdx, 0, drag);
+        const ordered = siblings.map((g, i) => ({ ...g, sortOrder: i }));
+        const orderMap = new Map(ordered.map((g) => [g.id, g.sortOrder]));
+        commitGroups(list.map((g) => (
+            orderMap.has(g.id) ? { ...g, sortOrder: orderMap.get(g.id) } : g
+        )));
+        persistGroupsOrder(ordered);
+    }, [commitGroups, groupSiblings, persistGroupsOrder]);
+
+    /** 拖到文件夹标题：把分组放进文件夹 */
+    const assignGroupToFolder = useCallback((groupId, folderId) => {
+        if (!groupId || !folderId) return;
+        const list = groupsRef.current;
+        const group = list.find((g) => g.id === groupId);
+        const folder = list.find((g) => g.id === folderId);
+        if (!group || !folder) return;
+        if ((group.kind ?? 'group') !== 'group' || (folder.kind ?? 'group') !== 'folder') return;
+        if ((group.parentId ?? null) === folderId) return;
+
+        const nextGroup = { ...group, parentId: folderId, sortOrder: nextSortOrder(list, folderId, 'group') };
+        commitGroups(list.map((g) => (g.id === groupId ? nextGroup : g)));
+        persistOneGroup(nextGroup, '移动分组到文件夹失败');
+    }, [commitGroups, nextSortOrder, persistOneGroup]);
+
+    /** 移出文件夹：分组回到最外层 */
+    const removeGroupFromFolder = useCallback((groupId) => {
+        const list = groupsRef.current;
+        const group = list.find((g) => g.id === groupId);
+        if (!group || !group.parentId) return;
+
+        const nextGroup = { ...group, parentId: null, sortOrder: nextSortOrder(list, null, 'group') };
+        commitGroups(list.map((g) => (g.id === groupId ? nextGroup : g)));
+        persistOneGroup(nextGroup, '移出文件夹失败');
+    }, [commitGroups, nextSortOrder, persistOneGroup]);
+
+
+    // ── 分组 / 文件夹 CRUD ───────────────────────────────────────
+    const createGroup = useCallback((name, parentId = null) => {
+        const groupName = (name || '').trim();
+        if (!groupName) return null;
+        const list = groupsRef.current;
+        const parent = parentId
+            ? list.find((g) => g.id === parentId && (g.kind ?? 'group') === 'folder')
+            : null;
+        const group = {
+            id: generateId(),
+            name: groupName,
+            kind: 'group',
+            parentId: parent ? parent.id : null,
+            sortOrder: nextSortOrder(list, parent ? parent.id : null, 'group'),
+            collapsed: false,
+        };
+        commitGroups([...list, group]);
+        persistOneGroup(group, '保存分组失败');
         return group;
-    }, [commitGroups, setSyncState]);
+    }, [commitGroups, nextSortOrder, persistOneGroup]);
+
+    const createFolder = useCallback((name) => {
+        const folderName = (name || '').trim();
+        if (!folderName) return null;
+        const list = groupsRef.current;
+        const folder = {
+            id: generateId(),
+            name: folderName,
+            kind: 'folder',
+            parentId: null,
+            sortOrder: nextSortOrder(list, null, 'folder'),
+            collapsed: false,
+        };
+        commitGroups([...list, folder]);
+        persistOneGroup(folder, '保存文件夹失败');
+        return folder;
+    }, [commitGroups, nextSortOrder, persistOneGroup]);
 
     const renameGroup = useCallback((groupId, name) => {
         const groupName = (name || '').trim();
@@ -286,6 +388,10 @@ export function useEchoData() {
     }, [commitGroups]);
 
     const deleteGroup = useCallback((groupId) => {
+        const group = groupsRef.current.find((g) => g.id === groupId);
+        if (!group) return;
+        // 文件夹走 deleteFolder：这里只处理普通分组，避免误删后子分组变成孤儿
+        if ((group.kind ?? 'group') !== 'group') return;
         if (!window.confirm('删除分组？其中的会话将移至未分组。')) return;
         const affected = sessionsRef.current.filter((s) => s.groupId === groupId).map((s) => s.id);
         commitSessions(sessionsRef.current.map((s) => (s.groupId === groupId ? { ...s, groupId: null } : s)));
@@ -298,6 +404,33 @@ export function useEchoData() {
                 if (aliveRef.current) setSyncState('error', '同步失败');
             });
     }, [commitSessions, commitGroups, setSyncState]);
+
+    /** 删除文件夹：里面的分组移到最外层，会话不受影响 */
+    const deleteFolder = useCallback((folderId) => {
+        const list = groupsRef.current;
+        const folder = list.find((g) => g.id === folderId && (g.kind ?? 'group') === 'folder');
+        if (!folder) return;
+        if (!window.confirm('删除文件夹？其中的分组会移到最外层，分组里的会话不受影响。')) return;
+
+        const children = groupSiblings(list, folderId, 'group');
+        const startOrder = nextSortOrder(list, null, 'group');
+        const moved = children.map((g, i) => ({ ...g, parentId: null, sortOrder: startOrder + i }));
+        const movedMap = new Map(moved.map((g) => [g.id, g]));
+        commitGroups(
+            list
+                .filter((g) => g.id !== folderId)
+                .map((g) => movedMap.get(g.id) ?? g)
+        );
+
+        setSyncState('loading', '同步中…');
+        EchoDB.deleteGroup(folderId)
+            .then(() => Promise.all(moved.map((g) => EchoDB.saveGroup(g))))
+            .then(() => { if (aliveRef.current) setSyncState('ok', '已同步'); })
+            .catch((err) => {
+                console.error('[Echo] 删除文件夹失败:', err);
+                if (aliveRef.current) setSyncState('error', '同步失败');
+            });
+    }, [commitGroups, groupSiblings, nextSortOrder, setSyncState]);
 
     // ── 导入：Gemini JSON → Turn → 新 Session（Storage + Firestore）────
     const importFiles = useCallback(async (fileList) => {
@@ -550,6 +683,8 @@ export function useEchoData() {
                     .map((g) => ({
                         id: g.id,
                         name: g.name,
+                        kind: g.kind ?? 'group',
+                        parentId: g.parentId ?? null,
                         sortOrder: g.sortOrder ?? 0,
                         collapsed: g.collapsed ?? false,
                         updatedAt: g.updatedAt ?? null,
@@ -592,9 +727,14 @@ export function useEchoData() {
         moveSession,
         assignGroup,
         moveGroup,
+        moveFolder,
         createGroup,
+        createFolder,
         renameGroup,
         deleteGroup,
+        deleteFolder,
+        assignGroupToFolder,
+        removeGroupFromFolder,
         toggleGroupCollapsed,
         importFiles,
         patchSessionLocal,

@@ -34,9 +34,14 @@ export default function Echo() {
         moveSession,
         assignGroup,
         moveGroup,
+        moveFolder,
         createGroup,
+        createFolder,
         renameGroup,
         deleteGroup,
+        deleteFolder,
+        assignGroupToFolder,
+        removeGroupFromFolder,
         toggleGroupCollapsed,
         importFiles,
         patchSessionLocal,
@@ -462,12 +467,17 @@ export default function Echo() {
                     onRename={renameSession}
                     onDelete={deleteSession}
                     onCreateGroup={createGroup}
+                    onCreateFolder={createFolder}
                     onRenameGroup={renameGroup}
                     onDeleteGroup={deleteGroup}
+                    onDeleteFolder={deleteFolder}
                     onToggleGroup={toggleGroupCollapsed}
                     onMoveSession={moveSession}
                     onAssignGroup={assignGroup}
+                    onAssignGroupToFolder={assignGroupToFolder}
+                    onRemoveGroupFromFolder={removeGroupFromFolder}
                     onMoveGroup={moveGroup}
+                    onMoveFolder={moveFolder}
                     onInternalDragChange={handleInternalDragChange}
                 />
 

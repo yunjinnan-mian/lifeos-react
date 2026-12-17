@@ -992,6 +992,81 @@
 }
 .echo-root .ungrouped-label:first-child { border-top: none; margin-top: 0; }
 
+/* ── Folder（分组的分组：文件夹 → 分组 → 会话）────────────────── */
+.echo-root .folder-header {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 9px 12px 7px 12px;
+    margin-top: 6px;
+    border-top: 1px solid var(--echo-thought-border);
+    color: var(--echo-text-primary);
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.4px;
+    cursor: pointer;
+    user-select: none;
+    position: relative;
+}
+.echo-root .folder-header:first-child { border-top: none; margin-top: 0; }
+.echo-root .folder-header:hover { color: var(--echo-accent); }
+.echo-root .folder-header .group-chevron { color: var(--echo-text-secondary); }
+.echo-root .folder-header.collapsed .group-chevron { transform: rotate(-90deg); }
+.echo-root .folder-icon {
+    width: 14px;
+    height: 14px;
+    fill: var(--echo-accent);
+    flex-shrink: 0;
+}
+.echo-root .folder-name-text {
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.echo-root .folder-count {
+    font-size: 10px;
+    font-weight: 500;
+    color: var(--echo-text-secondary);
+    opacity: 0.7;
+    flex-shrink: 0;
+}
+.echo-root .folder-header:hover .group-actions { opacity: 1; }
+.echo-root .folder-header.drag-over-group {
+    background: var(--echo-bubble-user-bg);
+    border-radius: 6px;
+    color: var(--echo-accent);
+}
+.echo-root .folder-header.dragging { opacity: 0.4; cursor: grabbing; }
+.echo-root .folder-header.drag-above::before,
+.echo-root .folder-header.drag-below::after {
+    content: '';
+    position: absolute;
+    left: 8px;
+    right: 8px;
+    height: 2px;
+    background: var(--echo-accent);
+    border-radius: 2px;
+    pointer-events: none;
+    z-index: 10;
+}
+.echo-root .folder-header.drag-above::before { top: -1px; }
+.echo-root .folder-header.drag-below::after { bottom: -1px; }
+.echo-root .folder-items {
+    padding-left: 10px;
+    margin-left: 12px;
+    border-left: 1px solid var(--echo-thought-border);
+}
+.echo-root .folder-items.collapsed { display: none; }
+.echo-root .folder-items .group-header { border-top: none; margin-top: 2px; padding-left: 6px; }
+.echo-root .folder-empty {
+    padding: 6px 12px 8px 6px;
+    font-size: 11px;
+    color: var(--echo-text-secondary);
+    opacity: 0.6;
+}
+
 /* ── Search Highlight ─────────────────────────────────────────── */
 .echo-root mark {
     background-color: var(--echo-highlight-bg);
@@ -1115,6 +1190,37 @@
     color: var(--echo-text-secondary);
 }
 .echo-root .sessions-home-group { margin-bottom: 24px; }
+
+/* 文件夹：包住若干分组 */
+.echo-root .sessions-home-folder { margin-bottom: 30px; }
+.echo-root .sessions-home-folder-name {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0 0 10px;
+    padding: 4px 6px;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.4px;
+    color: var(--sessions-group-color, var(--echo-text-primary));
+}
+.echo-root .sessions-home-folder-icon {
+    width: 15px;
+    height: 15px;
+    fill: currentColor;
+    flex-shrink: 0;
+}
+.echo-root .sessions-home-folder-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.echo-root .sessions-home-folder-body {
+    padding-left: 12px;
+    border-left: 1px solid var(--echo-thought-border);
+}
+.echo-root .sessions-home-folder-body .sessions-home-group:last-child { margin-bottom: 0; }
 .echo-root .sessions-home-group-name {
     display: flex;
     align-items: center;
