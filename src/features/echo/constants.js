@@ -13,6 +13,17 @@ export const ECHO_TYPES = {
     group: 'gemini_echo_group',
 };
 
+/**
+ * 分组文档的层级类型（都写在 gemini_echo_group 文档里，靠 kind 区分）：
+ *   folder = 文件夹（装分组，parentId 恒为 null）
+ *   group  = 分组（装会话，parentId 指向所属文件夹或 null）
+ * 层级最多两层：文件夹 → 分组 → 会话。
+ */
+export const ECHO_KINDS = {
+    group: 'group',
+    folder: 'folder',
+};
+
 export const ECHO_CONFIG = {
     SCROLL: {
         EST_ITEM_HEIGHT: 260, // 未测量条目的预估高度 (px)

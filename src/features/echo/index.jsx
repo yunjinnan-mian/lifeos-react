@@ -468,7 +468,6 @@ export default function Echo() {
                     onMoveSession={moveSession}
                     onAssignGroup={assignGroup}
                     onMoveGroup={moveGroup}
-                    onImport={openImport}
                     onInternalDragChange={handleInternalDragChange}
                 />
 

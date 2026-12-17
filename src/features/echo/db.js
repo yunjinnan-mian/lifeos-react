@@ -7,6 +7,7 @@
 //   Firestore notes 集合
 //     - domain = 'explore'
 //     - type   = 'gemini_echo_session' | 'gemini_echo_group'
+//     - 分组文档用 kind 区分「分组 / 文件夹」，用 parentId 记录所属文件夹
 //     - 会话文档只存轻量元数据（几 KB），turns JSON 放 Storage
 //   Storage
 //     - sessions/{sessionId}.json     对话正文（已剥离 base64 预览）
@@ -20,7 +21,7 @@ import {
 import {
     ref, uploadBytes, getDownloadURL, deleteObject, getBytes,
 } from 'firebase/storage';
-import { ECHO_COLLECTION, ECHO_DOMAIN, ECHO_TYPES } from './constants.js';
+import { ECHO_COLLECTION, ECHO_DOMAIN, ECHO_TYPES, ECHO_KINDS } from './constants.js';
 
 /** 剥离 base64 预览，只保留已上传的云端 URL */
 export function stripBase64(turns) {

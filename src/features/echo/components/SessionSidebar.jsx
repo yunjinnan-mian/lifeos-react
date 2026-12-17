@@ -23,7 +23,6 @@ function SessionSidebar({
     onMoveSession,
     onAssignGroup,
     onMoveGroup,
-    onImport,
     onInternalDragChange,
 }) {
     const [renamingId, setRenamingId] = useState(null);
@@ -180,7 +179,6 @@ function SessionSidebar({
                             <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z" /></svg>
                             分组
                         </button>
-                        <button type="button" className="sidebar-add-btn" onClick={onImport} title="导入">+</button>
                     </div>
                 </div>
 

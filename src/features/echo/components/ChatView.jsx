@@ -133,12 +133,25 @@ const ChatView = forwardRef(function ChatView({
         return list;
     }, [turns]);
 
+    const sessionId = session?.id ?? '';
+
+    // 缓存键必须带上会话 id：否则切换会话时，旧会话在同一 index 上测出的高度
+    // 会被新会话复用，造成长消息互相重叠（user/model 文字重影）。
+    const getItemKey = useCallback(
+        (index) => {
+            const item = visibleTurns[index];
+            return item ? `${sessionId}:${item.index}` : index;
+        },
+        [visibleTurns, sessionId]
+    );
+
     const virtualizer = useVirtualizer({
         count: visibleTurns.length,
         getScrollElement: () => scrollRef.current,
         estimateSize: () => ECHO_CONFIG.SCROLL.EST_ITEM_HEIGHT,
         overscan: ECHO_CONFIG.SCROLL.OVERSCAN,
         scrollMargin: siHeight,
+        getItemKey,
     });
 
     // System Instructions 面板高度：作为虚拟列表的 scrollMargin
@@ -155,10 +168,12 @@ const ChatView = forwardRef(function ChatView({
         return () => observer.disconnect();
     }, [session?.id, turnsLoading]);
 
-    // 高度 / 内容变化后让虚拟滚动重新测量
-    useEffect(() => {
-        virtualizer.measure();
-    }, [siHeight, visibleTurns, virtualizer]);
+    // 关于高度 / 内容变化后的重新测量：
+    // 不要在这里无条件调用 virtualizer.measure()。它会清空已测量的高度，
+    // 而屏幕上已挂载的消息不会再次触发 ResizeObserver，结果所有条目都退回
+    // estimateSize（260px），长消息就会和相邻消息重叠。
+    // 现在每条消息的缓存键包含会话 id，切换会话时节点会重新挂载并自动测量；
+    // 内容高度变化则由 measureElement 上的 ResizeObserver 负责。
 
     // 每条会话的 Thoughts 展开状态（切换会话后仍然保持）
     useEffect(() => {
