@@ -37,8 +37,36 @@ export function sortBillsByTime(bills) {
 }
 
 // ── 微信账单行处理 ─────────────────────────────────────────
-function processWeChatRows(rows) {
-    const bills = [];
+// 交易未成功 / 已关闭的状态直接跳过；其余状态都保留，
+// 避免像「已到账」「已转入零钱通」「已退款(¥x)」这类正常记录被漏掉。
+const WECHAT_FAILED_STATUS = [
+    '支付失败', '交易关闭', '已关闭', '已取消', '已撤销', '已过期', '已失效',
+    '对方已退还', '待付款', '等待付款',
+];
+
+// 解析「支出」行状态里的退款信息：
+//   "已全额退款"     → 整笔退回（full）
+//   "已退款(¥0.08)"  → 部分退款，返回退款金额
+function parseWechatRefund(status) {
+    const s = String(status || '');
+    if (s.includes('已全额退款')) return { full: true, refunded: 0 };
+    const m = s.match(/已退款[（(]\s*[¥￥]?\s*([\d.]+)\s*[)）]/);
+    if (m) return { full: false, refunded: parseFloat(m[1]) || 0 };
+    if (s.includes('已退款')) return { full: true, refunded: 0 };
+    return null;
+}
+
+// 退款行与支出行是否同一商户（宽松匹配：拼多多 ↔ 拼多多平台商户）
+function isSameMerchant(a, b) {
+    const ca = String(a.counterparty || '').trim();
+    const cb = String(b.counterparty || '').trim();
+    if (!ca || !cb) return false;
+    return ca === cb || ca.includes(cb) || cb.includes(ca);
+}
+
+export function processWeChatRows(rows) {
+    // 第一遍：收集所有有效行
+    const parsed = [];
     for (let i = 0; i < rows.length; i++) {
         const row = rows[i];
         if (!row || row.length < 5) continue;
@@ -50,12 +78,48 @@ function processWeChatRows(rows) {
         const amt = parseFloat(amtStr);
         const method = String(row[6]), status = String(row[7]);
         const wxId = String(row[8]), remark = String(row[10] || '');
-        const isContra = dir === '收入' && (typeStr.includes('退款') || remark.includes('退款') || item.includes('退款'));
-        if (['支付成功', '已转账', '已存入零钱', '对方已收钱'].includes(status)) {
-            bills.push({ rawDate: date, typeStr, counterparty, item, dir, amt, method, wxId, remark, isContra, source: 'wechat' });
-        }
+        if (isNaN(amt)) continue;
+        if (WECHAT_FAILED_STATUS.some(s => status.includes(s))) continue;
+        const isContra = dir === '收入' && (typeStr.includes('退款') || remark.includes('退款') || item.includes('退款') || status.includes('退款'));
+        parsed.push({ rawDate: date, typeStr, counterparty, item, dir, amt, method, status, wxId, remark, isContra, source: 'wechat' });
     }
-    return bills;
+
+    // 第二遍：处理退款
+    // - 支出行被全额退款 → 整笔不显示（与退款行互相抵消）
+    // - 支出行被部分退款 → 显示净支出（原金额 - 退款金额）
+    // - 退款行已被支出行的退款状态抵消 → 不再单独显示
+    const refundedExpenses = parsed
+        .filter(b => b.dir === '支出')
+        .map(b => ({ bill: b, info: parseWechatRefund(b.status) }))
+        .filter(x => x.info);
+
+    const bills = [];
+    let skippedRefund = 0;
+
+    parsed.forEach(b => {
+        if (b.dir === '支出') {
+            const info = parseWechatRefund(b.status);
+            if (!info) { bills.push(b); return; }
+            if (info.full) { skippedRefund++; return; }
+            const net = parseFloat((b.amt - info.refunded).toFixed(2));
+            if (net > 0.005) bills.push({ ...b, amt: net });
+            else skippedRefund++;
+            return;
+        }
+
+        if (b.isContra) {
+            const absorbed = refundedExpenses.some(({ bill, info }) =>
+                isSameMerchant(bill, b) &&
+                (info.full
+                    ? Math.abs(bill.amt - b.amt) < 0.01
+                    : Math.abs(info.refunded - b.amt) < 0.01)
+            );
+            if (absorbed) { skippedRefund++; return; }
+        }
+        bills.push(b);
+    });
+
+    return { bills, skippedRefund };
 }
 
 // ── 支付宝账单行处理 ───────────────────────────────────────
@@ -118,13 +182,15 @@ function parseRawData(rawData, type, acc, existingTxs, rules, parsedBills) {
     if (headerIndex === -1) return { error: '无法识别账单格式：未找到"交易时间"列' };
 
     const dataRows = allRows.slice(headerIndex + 1);
-    const rawBills = source === 'wechat' ? processWeChatRows(dataRows) : processAlipayRows(dataRows);
+    const parsed = source === 'wechat'
+        ? processWeChatRows(dataRows)
+        : { bills: processAlipayRows(dataRows), skippedRefund: 0 };
 
-    return normalizeBills(rawBills, acc, existingTxs, rules, parsedBills);
+    return normalizeBills(parsed.bills, acc, existingTxs, rules, parsedBills, parsed.skippedRefund);
 }
 
 // ── 标准化 + 去重 ──────────────────────────────────────────
-function normalizeBills(rawBills, acc, existingTxs, rules, parsedBills) {
+export function normalizeBills(rawBills, acc, existingTxs, rules, parsedBills, skippedRefund = 0) {
     const newBills = [];
     let addedCount = 0, skippedTransfer = 0;
 
@@ -140,8 +206,8 @@ function normalizeBills(rawBills, acc, existingTxs, rules, parsedBills) {
             const dbMatch = existingTxs.some(t => t.date === b.rawDate && Math.abs(t.amount - b.amt) < 0.01 && t.desc?.includes(b.item));
             if (dbMatch) return;
         }
-        // 已在临时池里
-        const isExistInPool = parsedBills.some(t => b.wxId && t.wxId === b.wxId);
+        // 已在临时池里（含合并交易携带的 wxIds）
+        const isExistInPool = b.wxId && parsedBills.some(t => t.wxId === b.wxId || t.wxIds?.includes(b.wxId));
         if (isExistInPool) return;
 
         // 跳过账户间转账（信用卡还款、提现、充值等）
@@ -157,7 +223,7 @@ function normalizeBills(rawBills, acc, existingTxs, rules, parsedBills) {
         } else {
             desc = (b.item && b.item !== '/') ? b.item : b.counterparty;
         }
-        if (b.remark && b.remark !== '/') desc += ` ${b.remark}`;
+        if (b.remark && b.remark !== '/' && !desc.includes(b.remark)) desc += ` ${b.remark}`;
 
         // 模式判断
         let finalType = '', cat = '';
@@ -189,7 +255,7 @@ function normalizeBills(rawBills, acc, existingTxs, rules, parsedBills) {
         addedCount++;
     });
 
-    return { newBills, addedCount, skippedTransfer };
+    return { newBills, addedCount, skippedTransfer, skippedRefund };
 }
 
 // ════════════════════════════════════════════════════════════
@@ -198,7 +264,7 @@ export function useWxParser() {
     const [showCleanZone, setShowCleanZone] = useState(false);
 
     // ── 读取文件（入口）──────────────────────────────────
-    const handleFile = useCallback((file, { acc, txs, rules }) => {
+    const handleFile = useCallback((file, { acc, txs, rules, pool = [] }) => {
         if (!file) return Promise.resolve({ error: '无文件' });
 
         return new Promise((resolve) => {
@@ -215,7 +281,7 @@ reader.onload = (ev) => {
         const sheet = workbook.Sheets[workbook.SheetNames[0]];
         const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '', raw: false });
         console.log('[3] rows:', rows.length, '| row17:', rows[17]);
-        const result = parseRawData(rows, 'excel', acc, txs, rules, []);
+        const result = parseRawData(rows, 'excel', acc, txs, rules, pool);
         console.log('[4] result:', result);
         resolve(result);
     } catch (e) {
@@ -233,16 +299,16 @@ reader.onload = (ev) => {
                 if (isAlipay && !content.includes('交易')) {
                     const retryReader = new FileReader();
                     retryReader.readAsText(file, 'GBK');
-                    retryReader.onload = (ev2) => resolve(parseRawData(ev2.target.result, 'csv', acc, txs, rules, []));
+                    retryReader.onload = (ev2) => resolve(parseRawData(ev2.target.result, 'csv', acc, txs, rules, pool));
                     return;
                 }
-                resolve(parseRawData(content, 'csv', acc, txs, rules, []));
+                resolve(parseRawData(content, 'csv', acc, txs, rules, pool));
             };
         });
     }, []);
 
     // ── 处理解析结果，合并到 parsedBills ─────────────────
-    const applyParsed = useCallback(({ newBills, addedCount, skippedTransfer, error }, currentParsed = []) => {
+    const applyParsed = useCallback(({ newBills, addedCount, skippedTransfer, skippedRefund, error }, currentParsed = []) => {
         if (error) return { ok: false, msg: error };
         // 多个文件导入时统一按交易时间正序混排，而不是按文件先后分段
         const merged = sortBillsByTime([...currentParsed, ...newBills]);
@@ -251,10 +317,14 @@ reader.onload = (ev) => {
             setShowCleanZone(true);
             let msg = addedCount > 0 ? `已添加 ${addedCount} 笔新记录` : '文件已读取 (未发现新记录)';
             if (skippedTransfer > 0) msg += `, 已跳过 ${skippedTransfer} 笔账户间转账`;
+            if (skippedRefund > 0) msg += `, 已抵消 ${skippedRefund} 笔退款`;
             return { ok: true, msg };
         }
-        if (skippedTransfer > 0) {
-            return { ok: false, msg: `已跳过 ${skippedTransfer} 笔账户间转账（无需入账），无其他记录` };
+        const notes = [];
+        if (skippedTransfer > 0) notes.push(`${skippedTransfer} 笔账户间转账`);
+        if (skippedRefund > 0) notes.push(`${skippedRefund} 笔退款`);
+        if (notes.length > 0) {
+            return { ok: false, msg: `已自动跳过/抵消 ${notes.join('、')}（无需入账），无其他记录` };
         }
         return { ok: false, msg: '没有记录可显示' };
     }, []);

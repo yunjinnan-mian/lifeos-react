@@ -37,7 +37,7 @@ const Journal = memo(function Journal({ onOpenSub }) {
         // 懒加载模式下当前内存可能只有本年数据，这里显式补全一次。
         const allTxs = (await loadAllYears?.()) || data.txs;
         const result = await handleFile(file, {
-            acc: data.acc, txs: allTxs, rules: data.rules,
+            acc: data.acc, txs: allTxs, rules: data.rules, pool: parsedBills,
         });
         const { ok, msg } = applyParsed(result, parsedBills);
         showToast(ok ? msg : msg, ok ? 'success' : 'error');
