@@ -12,6 +12,30 @@ function parseCsvLine(line) {
     return cols.map(c => c.trim().replace(/^"|"$/g, '').replace(/""/g, '"'));
 }
 
+// ── 交易时间解析 / 排序 ────────────────────────────────────
+// 兼容 "2024-01-05 12:30:00"、"2024/1/5 12:30"、"2024年1月5日" 等格式；
+// 无法解析的日期返回 Infinity，排序时统一排到最后。
+function parseBillTime(dateStr) {
+    const s = String(dateStr || '').trim();
+    const d = s.match(/^(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})/);
+    if (!d) return Number.POSITIVE_INFINITY;
+    const t = s.match(/(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+    return new Date(
+        Number(d[1]), Number(d[2]) - 1, Number(d[3]),
+        t ? Number(t[1]) : 0,
+        t ? Number(t[2]) : 0,
+        t ? Number(t[3] || 0) : 0,
+    ).getTime();
+}
+
+// 按交易时间正序（早 → 晚）排序；同一时间保持原有先后顺序。
+export function sortBillsByTime(bills) {
+    return bills
+        .map((bill, idx) => ({ bill, idx, time: parseBillTime(bill.date) }))
+        .sort((a, b) => (a.time - b.time) || (a.idx - b.idx))
+        .map(item => item.bill);
+}
+
 // ── 微信账单行处理 ─────────────────────────────────────────
 function processWeChatRows(rows) {
     const bills = [];
@@ -220,7 +244,8 @@ reader.onload = (ev) => {
     // ── 处理解析结果，合并到 parsedBills ─────────────────
     const applyParsed = useCallback(({ newBills, addedCount, skippedTransfer, error }, currentParsed = []) => {
         if (error) return { ok: false, msg: error };
-        const merged = [...currentParsed, ...newBills];
+        // 多个文件导入时统一按交易时间正序混排，而不是按文件先后分段
+        const merged = sortBillsByTime([...currentParsed, ...newBills]);
         if (merged.length > 0) {
             setParsedBills(merged);
             setShowCleanZone(true);
@@ -266,15 +291,20 @@ reader.onload = (ev) => {
             });
             const selectedIds = new Set(selected.map(b => b.id));
             const remaining = prev.filter(b => !selectedIds.has(b.id));
+            // 合并行取所选条目中最早的时间，并保持整体按时间排序
+            const earliest = selected.reduce(
+                (min, b) => (parseBillTime(b.date) < parseBillTime(min.date) ? b : min),
+                selected[0],
+            );
             const merged = {
-                id: Date.now(), date: selected[0].date, desc: newDesc,
+                id: Date.now(), date: earliest.date, desc: newDesc,
                 amount: parseFloat(Math.abs(netAmount).toFixed(2)),
                 type: 'merged', dir: netAmount >= 0 ? '收入' : '支出',
                 realType: netAmount >= 0 ? 'income' : 'expense',
                 isIgnored: false, source: 'merged', cat: '',
                 wxIds: selected.flatMap(b => b.wxId ? [b.wxId] : []),
             };
-            return [merged, ...remaining];
+            return sortBillsByTime([merged, ...remaining]);
         });
     }, []);
 
