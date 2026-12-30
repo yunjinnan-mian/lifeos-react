@@ -1945,15 +1945,21 @@
 }
 .finance-root .flow-month-meta{ font-size: 11px; color: var(--text-sub); }
 
-.finance-root .flow-day{ border-bottom: 1px solid #EDE2CE; }
+.finance-root .flow-day{
+    display: grid;
+    grid-template-columns: 132px minmax(0, 1fr);
+    align-items: start;
+    border-bottom: 1px solid #EDE2CE;
+}
 .finance-root .flow-day-summary{
     position: sticky;
     top: 0;
     z-index: 1;
     display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 10px;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+    padding: 12px 22px 12px 8px;
     background: var(--bg-card);
     cursor: pointer;
     list-style: none;
@@ -1961,6 +1967,12 @@
 }
 .finance-root .flow-day-summary::-webkit-details-marker{ display: none; }
 .finance-root .flow-day-summary:hover{ background: #FBF2DF; }
+.finance-root .flow-day-head{
+    display: flex;
+    align-items: baseline;
+    gap: 5px;
+    flex-wrap: wrap;
+}
 .finance-root .flow-day-date{
     font-size: 13px;
     font-weight: 800;
@@ -1976,7 +1988,6 @@
     padding: 1px 7px;
     white-space: nowrap;
 }
-.finance-root .flow-day-grow{ flex: 1; }
 .finance-root .flow-day-inc,
 .finance-root .flow-day-exp{
     font-family: var(--font-num);
@@ -2000,10 +2011,12 @@
     .finance-root .flow-day-net.solo{ display: none; }
 }
 .finance-root .flow-day-chev{
+    position: absolute;
+    top: 12px;
+    right: 6px;
     font-size: 16px;
     color: var(--text-sub);
     transition: transform 0.18s ease;
-    flex-shrink: 0;
 }
 .finance-root .flow-day[open] .flow-day-chev{ transform: rotate(180deg); }
 
@@ -2012,16 +2025,18 @@
     display: flex;
     flex-direction: column;
     gap: 1px;
-    margin: 0 6px 6px;
+    margin: 6px;
     padding: 0;
     list-style: none;
     background: #FFFDF6;
     border-radius: 10px;
     overflow: hidden;
 }
+/* 日组：左侧日期栏与右侧列表并排，列表不再需要左边距 */
+.finance-root .flow-day .flow-list{ margin-left: 0; }
 .finance-root .flow-row{
     display: grid;
-    grid-template-columns: 26px minmax(0, 1fr) 52px 104px;
+    grid-template-columns: 44px 26px minmax(0, 1fr) 104px;
     align-items: center;
     gap: 8px;
     padding: 8px 10px;
@@ -2031,7 +2046,7 @@
     transition: background 0.12s;
 }
 .finance-root .flow-list .flow-row:last-child{ border-bottom: none; }
-.finance-root .flow-row.selecting{ grid-template-columns: 26px 26px minmax(0, 1fr) 52px 104px; }
+.finance-root .flow-row.selecting{ grid-template-columns: 26px 44px 26px minmax(0, 1fr) 104px; }
 .finance-root .flow-row:hover{ background: rgba(245,214,138,0.16); }
 .finance-root .flow-row:focus-visible{
     background: rgba(91,149,72,0.10);
@@ -2080,14 +2095,13 @@
     font-family: var(--font-num);
     font-size: 11px;
     color: var(--text-sub);
-    text-align: right;
+    text-align: left;
     white-space: nowrap;
+    font-variant-numeric: tabular-nums;
 }
 .finance-root .flow-amt{
     display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: 4px;
+    justify-content: flex-end;
     min-width: 0;
 }
 .finance-root .flow-amt-val{
@@ -2096,19 +2110,6 @@
     font-weight: 800;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
-}
-.finance-root .flow-strength{
-    width: 100%;
-    height: 3px;
-    border-radius: 2px;
-    background: rgba(196,168,130,0.22);
-    overflow: hidden;
-}
-.finance-root .flow-strength > span{
-    display: block;
-    height: 100%;
-    border-radius: 2px;
-    background: #C4A882;
 }
 
 /* 金额语气色：收入绿 / 支出红 / 退款绿 / 转账蓝灰 / 平账金 */
@@ -2124,12 +2125,6 @@
 .finance-root .tone-adjust .stmt-amt{ color: var(--c-event-ink); }
 .finance-root .tone-muted .flow-amt-val,
 .finance-root .tone-muted .stmt-amt{ color: var(--text-sub); }
-
-.finance-root .tone-income .flow-strength > span{ background: var(--c-income); }
-.finance-root .tone-expense .flow-strength > span{ background: var(--c-survive); }
-.finance-root .tone-refund .flow-strength > span{ background: #7BC6A2; }
-.finance-root .tone-transfer .flow-strength > span{ background: #8FA9BE; }
-.finance-root .tone-adjust .flow-strength > span{ background: var(--c-event); }
 
 .finance-root .flow-badge{
     display: inline-flex;
@@ -2605,32 +2600,33 @@
         text-overflow: ellipsis;
         white-space: nowrap;
     }
-    .finance-root .flow-day-summary{ gap: 5px; padding: 9px 6px; }
+    .finance-root .flow-day{
+        grid-template-columns: 92px minmax(0, 1fr);
+    }
+    .finance-root .flow-day-summary{ gap: 2px; padding: 9px 16px 9px 6px; }
     .finance-root .flow-day-date{ font-size: 12px; }
     .finance-root .flow-day-week{ font-size: 10px; }
     .finance-root .flow-day-count{ font-size: 9px; padding: 1px 5px; }
     .finance-root .flow-day-inc,
     .finance-root .flow-day-exp{ display: none; }
     .finance-root .flow-day-net{ font-size: 12px; }
-    .finance-root .flow-list{ margin: 0 2px 4px; }
+    .finance-root .flow-day-chev{ top: 9px; right: 2px; font-size: 14px; }
+    .finance-root .flow-list{ margin: 4px 2px; }
+    .finance-root .flow-day .flow-list{ margin-left: 0; }
     .finance-root .flow-row{
-        grid-template-columns: 24px minmax(0, 1fr) auto;
+        grid-template-columns: 38px 22px minmax(0, 1fr) auto;
         gap: 6px;
         padding: 8px;
     }
     .finance-root .flow-row.selecting{
-        grid-template-columns: 24px 22px minmax(0, 1fr) auto;
+        grid-template-columns: 22px 38px 22px minmax(0, 1fr) auto;
     }
-
-
-
-    .finance-root .flow-time{ display: none; }
+    .finance-root .flow-time{ font-size: 10px; }
     .finance-root .flow-ico{ width: 22px; height: 22px; font-size: 12px; }
     .finance-root .flow-desc{ font-size: 12px; }
     .finance-root .flow-sub{ font-size: 9px; gap: 4px; }
     .finance-root .flow-group{ display: none; }
     .finance-root .flow-amt-val{ font-size: 12px; }
-    .finance-root .flow-strength{ width: 64px; }
 
     /* 对账单在手机上变成纵向小卡片：金额/累计不再需要横向滚动 */
     .finance-root .stmt-scroll{ overflow-x: hidden; }

@@ -18,17 +18,16 @@ import {
 } from '../utils/detailsView';
 
 const ROW_HEIGHT = 46;
-const DAY_HEAD = 56;
+const DAY_HEAD = 96;   // 左侧日期栏高度（估算，实际由 measureElement 校正）
 const MONTH_HEAD = 48;
 
 const FlowRow = memo(function FlowRow({
-    tx, cat, dayMax, selectionMode, selected,
+    tx, cat, selectionMode, selected,
     onToggleSelect, onEdit,
 }) {
     const tone = toneOf(tx);
     const badges = badgesOf(tx);
     const time = parseTxDate(tx.date).time;
-    const pct = dayMax > 0 ? Math.min(100, (Math.abs(Number(tx.amount) || 0) / dayMax) * 100) : 0;
     const iconColor = cat?.color ? readableTextColor(cat.color, '#FFFDF6', 3) : '#7A6547';
 
     const runAction = () => {
@@ -70,6 +69,7 @@ const FlowRow = memo(function FlowRow({
                     />
                 </span>
             )}
+            <span className="flow-time">{time || '—'}</span>
             <span
                 className="flow-ico"
                 style={{ background: `${cat?.color || '#C4A882'}22`, color: iconColor }}
@@ -87,12 +87,8 @@ const FlowRow = memo(function FlowRow({
                     ))}
                 </span>
             </span>
-            <span className="flow-time">{time || '—'}</span>
             <span className="flow-amt">
                 <span className={`flow-amt-val tone-${tone}`}>{amountText(tx)}</span>
-                <span className="flow-strength" aria-hidden="true">
-                    <span style={{ width: `${pct}%` }} />
-                </span>
             </span>
         </li>
     );
@@ -103,7 +99,6 @@ const FlowDay = memo(function FlowDay({
     day, catById, open, selectionMode, selectedIds, onToggleDay,
     onToggleSelect, onEdit,
 }) {
-    const dayMax = day.txs.reduce((m, t) => Math.max(m, Math.abs(Number(t.amount) || 0)), 0);
     const hasIncome = day.inc > 0;
     const hasExpense = day.exp > 0;
 
@@ -114,12 +109,13 @@ const FlowDay = memo(function FlowDay({
             onToggle={e => onToggleDay(day.key, e.currentTarget.open)}
         >
             <summary className="flow-day-summary">
-                <span className="flow-day-date">{day.label}</span>
-                {day.weekday && <span className="flow-day-week">{day.weekday}</span>}
+                <span className="flow-day-head">
+                    <span className="flow-day-date">{day.label}</span>
+                    {day.weekday && <span className="flow-day-week">{day.weekday}</span>}
+                </span>
                 <span className="flow-day-count">
                     {day.count} 笔{day.otherCount > 0 ? ` · 其他 ${day.otherCount}` : ''}
                 </span>
-                <span className="flow-day-grow" />
                 {hasIncome && <span className="flow-day-inc">+¥{fmtMoney(day.inc)}</span>}
                 {hasExpense && <span className="flow-day-exp">-¥{fmtMoney(day.exp)}</span>}
                 {/* 桌面：只有收入或只有支出时不再重复净额；手机：显示统一净额 */}
@@ -137,7 +133,6 @@ const FlowDay = memo(function FlowDay({
                         key={tx.id}
                         tx={tx}
                         cat={catById?.get(tx.cat2)}
-                        dayMax={dayMax}
                         selectionMode={selectionMode}
                         selected={selectedIds.has(tx.id)}
                         onToggleSelect={onToggleSelect}
@@ -180,7 +175,6 @@ const FlowFlat = memo(function FlowFlat({
                         key={tx.id}
                         tx={tx}
                         cat={catById?.get(tx.cat2)}
-                        dayMax={item.dayMax}
                         selectionMode={selectionMode}
                         selected={selectedIds.has(tx.id)}
                         onToggleSelect={onToggleSelect}
@@ -204,8 +198,11 @@ export default function DetailsFlow({
             const item = items[index];
             if (!item) return ROW_HEIGHT;
             if (item.type === 'month') return MONTH_HEAD;
-            if (item.type === 'flat') return DAY_HEAD + item.txs.length * ROW_HEIGHT;
-            return collapsedDays.has(item.day.key) ? DAY_HEAD : DAY_HEAD + item.day.txs.length * ROW_HEIGHT;
+            if (item.type === 'flat') return MONTH_HEAD + item.txs.length * ROW_HEIGHT;
+            // 左侧日期栏与右侧流水并排，日组高度取两者较大值
+            return collapsedDays.has(item.day.key)
+                ? DAY_HEAD
+                : Math.max(DAY_HEAD, item.day.txs.length * ROW_HEIGHT);
         },
         getItemKey: (index) => items[index]?.key ?? index,
         overscan: 5,
