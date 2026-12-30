@@ -23,7 +23,7 @@ const Journal = memo(function Journal({ onOpenSub }) {
 
     const {
         parsedBills, setParsedBills,
-        showCleanZone,
+        showCleanZone, lastImport,
         handleFile, applyParsed,
         toggleRow, toggleAll, updateRow, switchRowType,
         mergeSelected, cancelCleaning, removeImported,
@@ -255,6 +255,19 @@ const Journal = memo(function Journal({ onOpenSub }) {
                                 </button>
                             </div>
                         </div>
+
+                        {/* 本次导入漏斗：不用开控制台也能看清每一步过滤了多少 */}
+                        {lastImport && (
+                            <div style={{ display:'flex', flexWrap:'wrap', gap:'6px 12px', alignItems:'center', padding:'6px 10px', fontSize:11, color:'#718096', background:'#F7FAFC', borderLeft:'1px solid #EDF2F7', borderRight:'1px solid #EDF2F7' }}>
+                                <span style={{ fontWeight:700, color:'#4A5568' }}>本次导入</span>
+                                <span>读取 {lastImport.rawCount} 行</span>
+                                <span>→ 有效 {lastImport.parsedCount} 笔</span>
+                                {lastImport.skippedRefund > 0 && <span>→ 退款抵消 {lastImport.skippedRefund}</span>}
+                                {lastImport.skippedDuplicate > 0 && <span>→ 已入账跳过 {lastImport.skippedDuplicate}</span>}
+                                {lastImport.skippedTransfer > 0 && <span>→ 转账跳过 {lastImport.skippedTransfer}</span>}
+                                <span style={{ fontWeight:700, color:'#2D3748' }}>→ 新增 {lastImport.addedCount}</span>
+                            </div>
+                        )}
 
                         {/* 清洗表格 */}
                         <div style={{ border:'1px solid #EDF2F7', borderTop:'none', borderRadius:'0 0 8px 8px', maxHeight:'55vh', overflowY:'auto' }}>

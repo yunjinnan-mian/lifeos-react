@@ -164,7 +164,7 @@ function isTransferBill(b) {
 }
 
 // ── 识别账单格式 + 解析 ────────────────────────────────────
-function parseRawData(rawData, type, acc, existingTxs, rules, parsedBills) {
+export function parseRawData(rawData, type, acc, existingTxs, rules, parsedBills) {
     let allRows = [];
     if (type === 'csv') {
         const lines = rawData.split('\n');
@@ -186,13 +186,18 @@ function parseRawData(rawData, type, acc, existingTxs, rules, parsedBills) {
         ? processWeChatRows(dataRows)
         : { bills: processAlipayRows(dataRows), skippedRefund: 0 };
 
-    return normalizeBills(parsed.bills, acc, existingTxs, rules, parsedBills, parsed.skippedRefund);
+    console.log('[parse] 来源:', source, '| 数据行:', dataRows.length,
+        '| 退款处理后:', parsed.bills.length, '| 退款抵消:', parsed.skippedRefund);
+
+    const result = normalizeBills(parsed.bills, acc, existingTxs, rules, parsedBills, parsed.skippedRefund);
+    return { ...result, rawCount: dataRows.length, parsedCount: parsed.bills.length };
 }
 
 // ── 标准化 + 去重 ──────────────────────────────────────────
 export function normalizeBills(rawBills, acc, existingTxs, rules, parsedBills, skippedRefund = 0) {
     const newBills = [];
-    let addedCount = 0, skippedTransfer = 0;
+    let addedCount = 0, skippedTransfer = 0, skippedDuplicate = 0;
+    const duplicateSamples = [];
 
     rawBills.forEach(b => {
         // 已在 DB 里（含合并交易携带的 wxIds）
@@ -201,14 +206,26 @@ export function normalizeBills(rawBills, acc, existingTxs, rules, parsedBills, s
             if (t.wxIds?.includes(b.wxId)) return true;
             return false;
         });
-        if (isExistInDb) return;
+        if (isExistInDb) {
+            skippedDuplicate++;
+            if (duplicateSamples.length < 10) duplicateSamples.push({ date: b.rawDate, desc: b.counterparty, amount: b.amt, wxId: b.wxId });
+            return;
+        }
         if (!b.wxId) {
             const dbMatch = existingTxs.some(t => t.date === b.rawDate && Math.abs(t.amount - b.amt) < 0.01 && t.desc?.includes(b.item));
-            if (dbMatch) return;
+            if (dbMatch) {
+                skippedDuplicate++;
+                if (duplicateSamples.length < 10) duplicateSamples.push({ date: b.rawDate, desc: b.counterparty, amount: b.amt, wxId: '(无单号)' });
+                return;
+            }
         }
         // 已在临时池里（含合并交易携带的 wxIds）
         const isExistInPool = b.wxId && parsedBills.some(t => t.wxId === b.wxId || t.wxIds?.includes(b.wxId));
-        if (isExistInPool) return;
+        if (isExistInPool) {
+            skippedDuplicate++;
+            if (duplicateSamples.length < 10) duplicateSamples.push({ date: b.rawDate, desc: b.counterparty, amount: b.amt, wxId: b.wxId });
+            return;
+        }
 
         // 跳过账户间转账（信用卡还款、提现、充值等）
         if (isTransferBill(b)) {
@@ -255,13 +272,19 @@ export function normalizeBills(rawBills, acc, existingTxs, rules, parsedBills, s
         addedCount++;
     });
 
-    return { newBills, addedCount, skippedTransfer, skippedRefund };
+    if (duplicateSamples.length > 0) {
+        console.log('[dedupe] 已入账/已在清洗池，跳过', skippedDuplicate, '笔，示例:', duplicateSamples);
+    }
+
+    return { newBills, addedCount, skippedTransfer, skippedRefund, skippedDuplicate };
 }
 
 // ════════════════════════════════════════════════════════════
 export function useWxParser() {
     const [parsedBills, setParsedBills] = useState([]);
     const [showCleanZone, setShowCleanZone] = useState(false);
+    // 最近一次导入的“漏斗”统计：读取多少行 → 有效多少笔 → 各环节跳过多少 → 新增多少
+    const [lastImport, setLastImport] = useState(null);
 
     // ── 读取文件（入口）──────────────────────────────────
     const handleFile = useCallback((file, { acc, txs, rules, pool = [] }) => {
@@ -273,22 +296,48 @@ export function useWxParser() {
             if (file.name.endsWith('.xlsx') || file.name.endsWith('.xls')) {
                 const reader = new FileReader();
                 reader.readAsArrayBuffer(file);
-reader.onload = (ev) => {
-    try {
-        console.log('[1] window.XLSX:', typeof window.XLSX);
-        const workbook = XLSX.read(ev.target.result, { type: 'array' });
-        console.log('[2] sheets:', workbook.SheetNames);
-        const sheet = workbook.Sheets[workbook.SheetNames[0]];
-        const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '', raw: false });
-        console.log('[3] rows:', rows.length, '| row17:', rows[17]);
-        const result = parseRawData(rows, 'excel', acc, txs, rules, pool);
-        console.log('[4] result:', result);
-        resolve(result);
-    } catch (e) {
-        console.error('[CATCH]', e);
-        resolve({ error: 'Excel 文件读取失败' });
-    }
-};
+                reader.onload = (ev) => {
+                    try {
+                        const workbook = XLSX.read(ev.target.result, { type: 'array' });
+                        console.log('[1] sheets:', workbook.SheetNames);
+
+                        // 遍历所有 sheet：账单可能不在第一个 sheet，或按月份拆成多个 sheet。
+                        // 每个 sheet 解析后把已收集的条目当作临时池，跨 sheet 也能去重。
+                        const combined = {
+                            newBills: [], addedCount: 0,
+                            skippedTransfer: 0, skippedRefund: 0, skippedDuplicate: 0,
+                        };
+                        let recognized = 0;
+
+                        workbook.SheetNames.forEach(name => {
+                            const sheet = workbook.Sheets[name];
+                            if (!sheet) return;
+                            const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '', raw: false });
+                            if (!rows || rows.length === 0) return;
+                            const result = parseRawData(
+                                rows, 'excel', acc, txs, rules,
+                                [...pool, ...combined.newBills],
+                            );
+                            if (result.error) return;
+                            recognized++;
+                            combined.newBills.push(...result.newBills);
+                            combined.addedCount += result.addedCount;
+                            combined.skippedTransfer += result.skippedTransfer;
+                            combined.skippedRefund += result.skippedRefund;
+                            combined.skippedDuplicate += result.skippedDuplicate;
+                        });
+
+                        if (recognized === 0) {
+                            resolve({ error: '无法识别账单格式：未找到"交易时间"列' });
+                            return;
+                        }
+                        console.log('[2] result:', combined);
+                        resolve(combined);
+                    } catch (e) {
+                        console.error('[CATCH]', e);
+                        resolve({ error: 'Excel 文件读取失败' });
+                    }
+                };
                 return;
             }
 
@@ -308,19 +357,29 @@ reader.onload = (ev) => {
     }, []);
 
     // ── 处理解析结果，合并到 parsedBills ─────────────────
-    const applyParsed = useCallback(({ newBills, addedCount, skippedTransfer, skippedRefund, error }, currentParsed = []) => {
+    const applyParsed = useCallback(({ newBills, addedCount, skippedTransfer, skippedRefund, skippedDuplicate, rawCount, parsedCount, error }, currentParsed = []) => {
         if (error) return { ok: false, msg: error };
+        setLastImport({
+            rawCount: rawCount ?? 0,
+            parsedCount: parsedCount ?? (newBills?.length || 0),
+            addedCount: addedCount || 0,
+            skippedDuplicate: skippedDuplicate || 0,
+            skippedTransfer: skippedTransfer || 0,
+            skippedRefund: skippedRefund || 0,
+        });
         // 多个文件导入时统一按交易时间正序混排，而不是按文件先后分段
         const merged = sortBillsByTime([...currentParsed, ...newBills]);
         if (merged.length > 0) {
             setParsedBills(merged);
             setShowCleanZone(true);
             let msg = addedCount > 0 ? `已添加 ${addedCount} 笔新记录` : '文件已读取 (未发现新记录)';
+            if (skippedDuplicate > 0) msg += `, 已跳过 ${skippedDuplicate} 笔已入账记录`;
             if (skippedTransfer > 0) msg += `, 已跳过 ${skippedTransfer} 笔账户间转账`;
             if (skippedRefund > 0) msg += `, 已抵消 ${skippedRefund} 笔退款`;
             return { ok: true, msg };
         }
         const notes = [];
+        if (skippedDuplicate > 0) notes.push(`${skippedDuplicate} 笔已入账记录`);
         if (skippedTransfer > 0) notes.push(`${skippedTransfer} 笔账户间转账`);
         if (skippedRefund > 0) notes.push(`${skippedRefund} 笔退款`);
         if (notes.length > 0) {
@@ -381,6 +440,7 @@ reader.onload = (ev) => {
     const cancelCleaning = useCallback(() => {
         setParsedBills([]);
         setShowCleanZone(false);
+        setLastImport(null);
     }, []);
 
     const removeImported = useCallback((importedIds) => {
@@ -407,6 +467,7 @@ reader.onload = (ev) => {
     return {
         parsedBills, setParsedBills,
         showCleanZone, setShowCleanZone,
+        lastImport,
         handleFile, applyParsed,
         toggleRow, toggleAll, updateRow, switchRowType,
         mergeSelected, cancelCleaning, removeImported,
