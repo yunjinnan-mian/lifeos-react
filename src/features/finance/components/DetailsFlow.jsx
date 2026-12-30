@@ -3,6 +3,10 @@
 // ------------------------------------------------------------
 // 数据结构：月 → 日 → 笔。每个“日”是原生 <details>：
 //   summary 展示当天小计，展开后是当天的流水行。
+// 一座“日”就是一张小卡片：日期头整行在最上面，流水行在下面，
+// 不再左右分栏——左侧刻度栏会在滚动时和右侧行错位。
+// 日期头只在卡片范围内吸顶（整行宽、带底色），滑过当天多笔时
+// 仍能知道是哪天，但永远不会压到行上。
 // 虚拟化按“日组”而不是单行：一天通常只有几笔到几十笔，
 // 一天一个虚拟项既能让行高随折叠变化，也不会把 DOM 拆得太碎。
 // 这里不画列头，因为账簿的“列”由摘要行和金额对齐提供，
@@ -17,9 +21,10 @@ import {
     amountText, badgesOf, fmtSignedMoney, parseTxDate, toneOf,
 } from '../utils/detailsView';
 
-const ROW_HEIGHT = 46;
-const DAY_HEAD = 96;   // 左侧日期栏高度（估算，实际由 measureElement 校正）
-const MONTH_HEAD = 48;
+const ROW_HEIGHT = 50;   // 单笔流水行（估算，实际由 measureElement 实测校正）
+const DAY_HEAD = 40;     // 日头（日期 + 当日小计）含卡片上下边框
+const DAY_GAP = 10;      // 卡片之间的间距，与 .flow-vitem 的 padding-bottom 一致
+const MONTH_HEAD = 52;
 
 const FlowRow = memo(function FlowRow({
     tx, cat, selectionMode, selected,
@@ -116,6 +121,7 @@ const FlowDay = memo(function FlowDay({
                 <span className="flow-day-count">
                     {day.count} 笔{day.otherCount > 0 ? ` · 其他 ${day.otherCount}` : ''}
                 </span>
+                <span className="flow-day-grow" />
                 {hasIncome && <span className="flow-day-inc">+¥{fmtMoney(day.inc)}</span>}
                 {hasExpense && <span className="flow-day-exp">-¥{fmtMoney(day.exp)}</span>}
                 {/* 桌面：只有收入或只有支出时不再重复净额；手机：显示统一净额 */}
@@ -199,19 +205,20 @@ export default function DetailsFlow({
             if (!item) return ROW_HEIGHT;
             if (item.type === 'month') return MONTH_HEAD;
             if (item.type === 'flat') return MONTH_HEAD + item.txs.length * ROW_HEIGHT;
-            // 左侧日期栏与右侧流水并排，日组高度取两者较大值
-            return collapsedDays.has(item.day.key)
-                ? DAY_HEAD
-                : Math.max(DAY_HEAD, item.day.txs.length * ROW_HEIGHT);
+            // 日卡片 = 日期头 + 当天流水行 + 卡片间距；折叠后只剩日期头
+            const rows = collapsedDays.has(item.day.key) ? 0 : item.day.txs.length;
+            return DAY_HEAD + rows * ROW_HEIGHT + DAY_GAP;
         },
         getItemKey: (index) => items[index]?.key ?? index,
         overscan: 5,
     });
 
-    // 折叠/展开/选择模式变化后，日组实际高度变了：让虚拟器重新量一遍
-    useEffect(() => {
-        virtualizer.measure();
-    }, [collapsedDays, selectionMode, items, virtualizer]);
+    // 关于高度变化后的重新测量：
+    // 不要在这里调用 virtualizer.measure()——它会清空已实测的高度，
+    // 而屏幕上已挂载的日卡片不会再次触发 ResizeObserver，于是全部退回
+    // estimateSize，后一个虚拟项被提前绘制、直接盖住前一天最后一笔（“遮挡一半”）。
+    // 折叠/展开、选择模式变化都只是让卡片自身高度变化，由 measureElement
+    // 上的 ResizeObserver 增量校正即可。
 
     // 换筛选时回到顶部；折叠单日不应打断当前滚动位置
     useEffect(() => {

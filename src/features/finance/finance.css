@@ -1928,6 +1928,9 @@
     top: 0;
     left: 0;
     right: 0;
+    /* 卡片间距放在虚拟项自己的盒内：padding 一定计入实测高度，
+       若改用子元素 margin，测出来的高度可能不含它，下一项就会压上来 */
+    padding-bottom: 10px;
     will-change: transform;
 }
 .finance-root .flow-month-row{
@@ -1945,33 +1948,44 @@
 }
 .finance-root .flow-month-meta{ font-size: 11px; color: var(--text-sub); }
 
+/* 日组 = 一张小卡片：日期头整行在上，当日流水行在下。
+   不再左右分栏——左侧日期刻度在滚动时必然和右侧行错位。 */
 .finance-root .flow-day{
-    display: grid;
-    grid-template-columns: 132px minmax(0, 1fr);
-    align-items: start;
-    border-bottom: 1px solid #EDE2CE;
+    border: 1px solid #EADCC2;
+    border-radius: 12px;
+    background: #FFFDF6;
+    /* clip 不会创建滚动容器，吸顶仍然相对 .details-scroll；
+       顺带把行 hover 的底色裁进圆角里 */
+    overflow: clip;
 }
 .finance-root .flow-day-summary{
+    /* 只在卡片范围内吸顶：整行宽 + 底色，始终在当天流水之上，不会盖住行 */
     position: sticky;
     top: 0;
-    z-index: 1;
+    z-index: 2;
     display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 3px;
-    padding: 12px 22px 12px 8px;
-    background: var(--bg-card);
+    align-items: center;
+    gap: 8px;
+    padding: 9px 10px 9px 12px;
+    border-bottom: 1px solid #EDE2CE;
+    border-radius: 11px 11px 0 0;
+    background: #FBF5E8;
     cursor: pointer;
     list-style: none;
     user-select: none;
 }
+.finance-root .flow-day:not([open]) .flow-day-summary{
+    border-bottom: none;
+    border-radius: 11px;
+}
 .finance-root .flow-day-summary::-webkit-details-marker{ display: none; }
-.finance-root .flow-day-summary:hover{ background: #FBF2DF; }
+.finance-root .flow-day-summary:hover{ background: #F7EBD3; }
 .finance-root .flow-day-head{
     display: flex;
     align-items: baseline;
     gap: 5px;
     flex-wrap: wrap;
+    flex-shrink: 0;
 }
 .finance-root .flow-day-date{
     font-size: 13px;
@@ -1987,7 +2001,9 @@
     border-radius: 999px;
     padding: 1px 7px;
     white-space: nowrap;
+    flex-shrink: 0;
 }
+.finance-root .flow-day-grow{ flex: 1; min-width: 4px; }
 .finance-root .flow-day-inc,
 .finance-root .flow-day-exp{
     font-family: var(--font-num);
@@ -2011,10 +2027,9 @@
     .finance-root .flow-day-net.solo{ display: none; }
 }
 .finance-root .flow-day-chev{
-    position: absolute;
-    top: 12px;
-    right: 6px;
+    flex-shrink: 0;
     font-size: 16px;
+    line-height: 1;
     color: var(--text-sub);
     transition: transform 0.18s ease;
 }
@@ -2024,28 +2039,32 @@
 .finance-root .flow-list{
     display: flex;
     flex-direction: column;
-    gap: 1px;
-    margin: 6px;
+    margin: 0;
     padding: 0;
     list-style: none;
+}
+/* 按金额排序时没有日卡片，列表自己成卡片 */
+.finance-root .flow-flat .flow-list{
     background: #FFFDF6;
-    border-radius: 10px;
+    border: 1px solid #EADCC2;
+    border-radius: 12px;
     overflow: hidden;
 }
-/* 日组：左侧日期栏与右侧列表并排，列表不再需要左边距 */
-.finance-root .flow-day .flow-list{ margin-left: 0; }
 .finance-root .flow-row{
     display: grid;
     grid-template-columns: 44px 26px minmax(0, 1fr) 104px;
     align-items: center;
     gap: 8px;
-    padding: 8px 10px;
+    padding: 8px 12px;
     border-bottom: 1px solid #F3EAD9;
     cursor: pointer;
     outline: none;
     transition: background 0.12s;
 }
-.finance-root .flow-list .flow-row:last-child{ border-bottom: none; }
+.finance-root .flow-list .flow-row:last-child{
+    border-bottom: none;
+    border-radius: 0 0 11px 11px;
+}
 .finance-root .flow-row.selecting{ grid-template-columns: 26px 44px 26px minmax(0, 1fr) 104px; }
 .finance-root .flow-row:hover{ background: rgba(245,214,138,0.16); }
 .finance-root .flow-row:focus-visible{
@@ -2600,23 +2619,21 @@
         text-overflow: ellipsis;
         white-space: nowrap;
     }
-    .finance-root .flow-day{
-        grid-template-columns: 92px minmax(0, 1fr);
+    .finance-root .flow-day-summary{
+        gap: 6px;
+        padding: 8px 8px 8px 10px;
     }
-    .finance-root .flow-day-summary{ gap: 2px; padding: 9px 16px 9px 6px; }
     .finance-root .flow-day-date{ font-size: 12px; }
     .finance-root .flow-day-week{ font-size: 10px; }
     .finance-root .flow-day-count{ font-size: 9px; padding: 1px 5px; }
     .finance-root .flow-day-inc,
     .finance-root .flow-day-exp{ display: none; }
     .finance-root .flow-day-net{ font-size: 12px; }
-    .finance-root .flow-day-chev{ top: 9px; right: 2px; font-size: 14px; }
-    .finance-root .flow-list{ margin: 4px 2px; }
-    .finance-root .flow-day .flow-list{ margin-left: 0; }
+    .finance-root .flow-day-chev{ font-size: 14px; }
     .finance-root .flow-row{
         grid-template-columns: 38px 22px minmax(0, 1fr) auto;
         gap: 6px;
-        padding: 8px;
+        padding: 8px 10px;
     }
     .finance-root .flow-row.selecting{
         grid-template-columns: 22px 38px 22px minmax(0, 1fr) auto;
